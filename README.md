@@ -5,6 +5,7 @@ It never creates mods and never deletes any part of one.
 
 ## What it does
 
+- **Enable or disable** mods, with a switch on every mod.
 - **Bake**: locks the look you picked and switches the mod's hotkeys off. Works on many mods at once.
 - **Unbake**: brings the hotkeys back and keeps your look. Also works on files baked by ZZ Bind Manager.
 - **Hotkeys**: change a key or switch it off. The app warns if something else uses that key.
@@ -13,6 +14,8 @@ It never creates mods and never deletes any part of one.
   the same part; baked mods the game still overrides; missing files; bakes lost in a mod update.
 - **Presets**: saves a look under a name.
 - **History**: undoes any save, byte for byte.
+
+Press **Select** to pick several mods and change them together. The mouse's back and forward buttons work.
 
 The app follows the mods folder by itself: mods you add, remove or switch in the mod manager show up
 within a few seconds, with their pictures.
@@ -28,6 +31,8 @@ The window needs Microsoft Edge WebView2, which is part of Windows 11. Without i
 
 - Inside the mods folder: only `.ini` files of mods, and only after you press Save. An original line stays in
   the file as a comment that starts with `;zmc-`, so a mod can be reset even without the app's history.
+- Enabling or disabling a mod renames its folder: a name that starts with `DISABLED_` is off. The mod loader and
+  FlairX use the same rule.
 - Next to the app, in `data`: settings, presets, history and a copy of every file from before each save.
   Keep this folder.
 

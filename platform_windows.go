@@ -76,7 +76,10 @@ func window(url, data string) error {
 
 func darkTitle(hwnd uintptr) {
 	on := int32(1)
-	windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute").Call(hwnd, 20, uintptr(unsafe.Pointer(&on)), 4)
+	bar := uint32(0x202020) // the same as the page; Windows 10 ignores it
+	set := windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
+	set.Call(hwnd, 20, uintptr(unsafe.Pointer(&on)), 4)
+	set.Call(hwnd, 35, uintptr(unsafe.Pointer(&bar)), 4)
 }
 
 // browser is used on the rare PC without Microsoft's WebView2 component.

@@ -102,6 +102,9 @@ var (
 	reMenuShow = regexp.MustCompile(`(?i)menu|help|gui\b|hud|^toggles$`)
 )
 
+// OffPrefix at the start of a folder name makes the mod loader skip the folder.
+const OffPrefix = "DISABLED_"
+
 func clean(folder string) string { return reDisabled.ReplaceAllString(folder, "") }
 
 func ModKey(id string) string {
@@ -425,6 +428,9 @@ func (m *Mod) ImagePath() string {
 }
 
 func (m *Mod) Dir() string { return m.dir }
+
+// Folder is the name of the mod's folder when it is switched on.
+func (m *Mod) Folder() string { return clean(filepath.Base(m.dir)) }
 
 func (m *Mod) File(rel string) *File {
 	for _, f := range m.Files {

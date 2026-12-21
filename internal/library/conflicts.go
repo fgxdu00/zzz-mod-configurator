@@ -332,10 +332,10 @@ func (lib *Library) partIssues() []Issue {
 					if 3*len(h) > 2*min(len(total[a.m]), len(total[b.m])) {
 						is.Severity = "high"
 						is.Title = a.m.Name + " and " + b.m.Name + " change the same thing"
-						is.Detail = "Only one of them can win, or parts of both show up mixed. Turn one off in your mod manager."
+						is.Detail = "Only one of them can win, or parts of both show up mixed. Disable one of them."
 					} else {
 						is.Title = a.m.Name + " and " + b.m.Name + " share some parts"
-						is.Detail = "This is normal for two outfits of one character with the same hair or face. If they are for the same outfit, turn one off."
+						is.Detail = "This is normal for two outfits of one character with the same hair or face. If they are for the same outfit, disable one."
 					}
 				}
 				item := text(a.o.Section) + " / " + text(b.o.Section)

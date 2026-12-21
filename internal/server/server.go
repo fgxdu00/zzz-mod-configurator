@@ -168,6 +168,12 @@ func (s *Server) routes() http.Handler {
 
 	mux.HandleFunc("POST /api/preview", post(func(in []app.ModChange) (any, error) { return a.Preview(in) }))
 	mux.HandleFunc("POST /api/apply", post(func(in []app.ModChange) (any, error) { return a.Apply(in) }))
+	mux.HandleFunc("POST /api/active", post(func(in struct {
+		Mods []string
+		On   bool
+	}) (any, error) {
+		return none{}, a.SetActive(in.Mods, in.On)
+	}))
 	mux.HandleFunc("POST /api/undo", post(func(in struct {
 		ID    string
 		Force bool

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fgxdu00/zzz-mod-configurator/internal/ini"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/keys"
@@ -139,6 +140,54 @@ func (a *App) Mod(id string) *library.Mod {
 		return nil
 	}
 	return a.lib.Find(id)
+}
+
+// SetActive switches mods on or off the way the mod loader and FlairX do it: a folder
+// whose name starts with DISABLED_ is skipped. Nothing inside the folder changes.
+func (a *App) SetActive(ids []string, on bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.scan(); err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range ids {
+		m := a.lib.Find(id)
+		if m == nil {
+			errs = append(errs, fmt.Errorf("%s is not in the mods folder any more", id))
+			continue
+		}
+		if m.Active == on {
+			continue
+		}
+		if err := a.rename(m, on); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(append(errs, a.scan())...)
+}
+
+func (a *App) rename(m *library.Mod, on bool) error {
+	name := m.Folder()
+	if !on {
+		name = library.OffPrefix + name
+	}
+	to := filepath.Join(filepath.Dir(m.Dir()), name)
+	if to == m.Dir() {
+		return fmt.Errorf("%s cannot be switched on, because the whole %s folder is off", m.Name, m.Category)
+	}
+	if _, err := os.Lstat(to); err == nil {
+		return fmt.Errorf("%s cannot be switched: there already is a folder named %s", m.Name, name)
+	}
+	// Windows refuses while any file inside is open, which often lasts only a moment.
+	var err error
+	for range 8 {
+		if err = os.Rename(m.Dir(), to); err == nil {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return fmt.Errorf("%s cannot be switched now, because another program is using its files. Try again in a moment (%w)", m.Name, err)
 }
 
 func (a *App) Preview(cs []ModChange) (*Plan, error) {

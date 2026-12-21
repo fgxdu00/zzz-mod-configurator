@@ -15,6 +15,18 @@ function el(tag, props = {}, ...kids) {
   return n;
 }
 
+const shapes = {
+  mods: "M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z", conflicts: "M12 4 21 19.5H3zM12 10v4.5M12 17v.2",
+  history: "M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4v4h4M12 8v4.5l3 1.8", settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
+  back: "M19 12H5M11 6l-6 6 6 6", check: "M5 12.5l4.5 4.5L19 7.5",
+};
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "icon"); s.setAttribute("aria-hidden", "true");
+  p.setAttribute("d", shapes[name]); s.append(p);
+  return s;
+}
+
 async function api(path, body) {
   let r;
   try {
@@ -31,7 +43,7 @@ async function api(path, body) {
 
 const state = {
   view: "mods", mods: [], conflicts: [], blur: false,
-  cat: "", search: "", show: "active", status: "all", picked: new Set(),
+  cat: "", search: "", show: "all", status: "all", selecting: false, picked: new Set(), listY: 0,
   mod: null, find: null, edits: {}, hide: null, presetName: "",
 };
 
@@ -91,13 +103,62 @@ async function sync() {
 setInterval(sync, 3000);
 addEventListener("focus", sync);
 
-async function go(view) {
+/* ---------- back and forward ---------- */
+
+// Every page is a step in the window's own history, so the mouse's side buttons work.
+let step = 0, ignore = false;
+const place = () => ({ step, view: state.view, mod: state.mod?.mod.key || null });
+function visit() { step++; history.pushState(place(), ""); }
+
+async function go(view, cat) {
+  if (state.view === view && !state.mod && cat === undefined) return;
   if (!(await leave())) return;
+  const moved = state.view !== view || state.mod;
   state.view = view;
   state.mod = null;
+  if (cat !== undefined) { state.cat = cat; state.listY = 0; }
+  if (moved) visit();
   await render();
-  main.scrollTop = 0;
 }
+
+function back() {
+  if (dialog.open) dialog.close(); else if (step > 0) history.back(); else if (state.mod) guard(go)(state.view);
+}
+function forward() { if (!dialog.open) history.forward(); }
+
+addEventListener("popstate", guard(async (e) => {
+  const to = e.state;
+  if (!to) return;
+  const by = to.step - step;
+  step = to.step;
+  if (ignore) { ignore = false; return; }
+  if (dialog.open || !(await leave())) { ignore = true; history.go(-by); return; }
+  state.view = to.view;
+  state.mod = null;
+  if (to.mod) {
+    if (!state.mods.some((m) => m.key === to.mod)) toast("That mod is not in the mods folder any more.");
+    else { state.find = null; state.presetName = ""; await fetchMod(to.mod); }
+  }
+  await render();
+}));
+// Button 3 is "back" and 4 is "forward". The page handles them, so the window does not do it twice.
+for (const type of ["mousedown", "mouseup"]) {
+  addEventListener(type, (e) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    if (type === "mouseup") { if (e.button === 3) back(); else forward(); }
+  });
+}
+addEventListener("keydown", (e) => {
+  if (e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !dialog.open) {
+    e.preventDefault();
+    if (e.key === "ArrowLeft") back(); else forward();
+  } else if (e.ctrlKey && e.code === "KeyF" && $("input[type=search]")) {
+    e.preventDefault(); $("input[type=search]").select();
+  } else if (e.key === "Escape" && state.selecting && !dialog.open && !state.mod && state.view === "mods") {
+    state.selecting = false; state.picked.clear(); state.refill();
+  }
+});
 
 const pending = () => state.hide !== null || Object.values(state.edits).some((e) =>
   Object.keys(e.values).length + Object.keys(e.bindings).length + Object.keys(e.hotkeyOn).length);
@@ -108,11 +169,26 @@ function leave() {
 }
 
 async function render() {
-  for (const b of document.querySelectorAll("nav button")) {
-    if (b.dataset.view === state.view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
-  }
-  if (state.mod) return renderMod();
+  renderPane();
+  if (state.mod) { renderMod(); main.scrollTop = 0; return; }
   await { mods: renderMods, conflicts: renderConflicts, history: renderHistory, settings: renderSettings }[state.view]();
+  main.scrollTop = state.view === "mods" ? state.listY : 0;
+}
+
+function renderPane() {
+  const inMods = state.view === "mods";
+  for (const b of document.querySelectorAll("nav button")) {
+    if (b.dataset.view === state.view && !(inMods && state.cat)) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
+  const counts = new Map();
+  for (const m of state.mods) {
+    const c = counts.get(m.category) || [0, 0];
+    counts.set(m.category, [c[0] + (m.active ? 1 : 0), c[1] + 1]);
+  }
+  if (state.cat && !counts.has(state.cat)) state.cat = "";
+  $("#cats").replaceChildren(...[...counts].map(([c, [on, all]]) =>
+    el("button", { "aria-current": inMods && state.cat === c ? "page" : null, title: on + " of " + all + " enabled", onclick: guard(() => go("mods", c)) },
+      el("span", { class: "cat" }, c), el("span", { class: "dim" }, all))));
 }
 
 /* ---------- mods ---------- */
@@ -120,7 +196,7 @@ async function render() {
 const statusText = { baked: "Baked", partial: "Partly baked", open: "Not baked", none: "No options" };
 
 function picture(m) {
-  const src = "/api/image?id=" + encodeURIComponent(m.id) + "&v=" + m.imageVersion;
+  const src = "/api/image?id=" + encodeURIComponent(m.key) + "&v=" + m.imageVersion;
   return el("span", { class: "clip" }, m.image
     ? el("img", { class: "pic" + (state.blur && m.nsfw ? " blur" : ""), src, alt: "", loading: "lazy" })
     : el("span", { class: "pic" }));
@@ -129,9 +205,44 @@ function picture(m) {
 function visible() {
   const q = state.search.trim().toLowerCase();
   return state.mods.filter((m) =>
-    (state.show === "all" || m.active) &&
+    (!state.cat || m.category === state.cat) &&
+    (state.show === "all" || m.active === (state.show === "on")) &&
     (state.status === "all" || (state.status === "baked" ? m.status === "baked" : m.status === "open" || m.status === "partial")) &&
     (!q || (m.name + " " + m.category + " " + m.author).toLowerCase().includes(q)));
+}
+
+// Switches mods on or off. The cards stay where they are until the next visit.
+async function setActive(mods, on) {
+  const order = new Map(state.mods.map((m, i) => [m.key, i])), keys = new Set(mods.map((m) => m.key));
+  const picked = new Set(state.mods.filter((m) => state.picked.has(m.id)).map((m) => m.key));
+  let problem;
+  try { await api("active", { mods: mods.map((m) => m.id), on }); } catch (e) { problem = e; }
+  await load();
+  state.mods.sort((a, b) => (order.get(a.key) ?? 1e9) - (order.get(b.key) ?? 1e9));
+  state.picked = new Set(state.mods.filter((m) => picked.has(m.key)).map((m) => m.id));
+  if (state.mod) { // unsaved edits stay
+    const now = state.mods.find((m) => m.key === state.mod.mod.key);
+    if (now) Object.assign(state.mod.mod, { id: now.id, active: now.active });
+  }
+  renderPane();
+  if (problem) throw problem;
+  const n = keys.size, what = n === 1 ? mods[0].name + " is" : n + " mods are";
+  toast(what + (on ? " enabled." : " disabled.") + " Press F10 in game.");
+}
+
+function onOff(m, after) {
+  return el("button", {
+    class: "switch", role: "switch", "aria-checked": String(m.active), "aria-label": m.name + " enabled",
+    title: m.active ? "Disable" : "Enable",
+    onclick: async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      b.setAttribute("aria-checked", String(!m.active));
+      await guard(() => setActive([m], !m.active))();
+      after();
+      [...document.querySelectorAll(".switch")].find((x) => x.ariaLabel === b.ariaLabel)?.focus({ preventScroll: true });
+    },
+  }, el("span", { class: "track" }), el("span", {}, m.active ? "Enabled" : "Disabled"));
 }
 
 function segment(options, value, set, label) {
@@ -144,53 +255,56 @@ function renderMods() {
     type: "search", placeholder: "Search mods", "aria-label": "Search mods", value: state.search,
     oninput: (e) => { state.search = e.target.value; fill(); },
   });
-  const side = el("div", { class: "side" }), grid = el("div"), tools = el("div", { class: "tools" });
-  const filters = el("div", { class: "filters" });
-  tools.append(search, filters); // the search box stays in place, or it would lose the cursor
-  const list = el("div", { class: "list" }, tools, grid);
-  main.replaceChildren(el("div", { class: "mods" }, side, list));
+  const grid = el("div"), filters = el("div", { class: "filters" }), title = el("h2"), select = el("div");
+  // The search box stays in place while the rest is redrawn, or it would lose the cursor.
+  main.replaceChildren(el("div", { class: "list" }, el("div", { class: "head" }, title, el("span", { class: "grow" }), search, select), filters, grid));
 
   function fill() {
-    const all = visible(), counts = new Map();
-    for (const m of all) counts.set(m.category, (counts.get(m.category) || 0) + 1);
-    if (state.cat && !counts.has(state.cat)) state.cat = "";
-    const pick = (c) => () => { state.cat = c; fill(); list.scrollTop = 0; };
-    side.replaceChildren(
-      el("button", { "aria-pressed": String(!state.cat), onclick: pick("") }, "Everyone", el("span", {}, all.length)),
-      ...[...counts].map(([c, n]) => el("button", { "aria-pressed": String(state.cat === c), onclick: pick(c) }, c, el("span", {}, n))));
+    renderPane();
+    const shown = visible(), ids = new Set(shown.map((m) => m.id));
+    title.textContent = state.cat || "Mods";
+    select.replaceChildren(el("button", {
+      "aria-pressed": String(state.selecting),
+      onclick: () => { state.selecting = !state.selecting; state.picked.clear(); fill(); },
+    }, state.selecting ? "Done" : "Select"));
     filters.replaceChildren(
-      segment([["active", "Turned on"], ["all", "All mods"]], state.show, (v) => { state.show = v; fill(); }, "Which mods"),
-      segment([["all", "Any"], ["baked", "Baked"], ["open", "Not baked"]], state.status, (v) => { state.status = v; fill(); }, "Bake status"));
-    const shown = all.filter((m) => !state.cat || m.category === state.cat);
-    const ids = new Set(shown.map((m) => m.id));
+      segment([["all", "All"], ["on", "Enabled"], ["off", "Disabled"]], state.show, (v) => { state.show = v; fill(); }, "Enabled or disabled"),
+      segment([["all", "Any"], ["baked", "Baked"], ["open", "Not baked"]], state.status, (v) => { state.status = v; fill(); }, "Bake status"),
+      el("span", { class: "dim" }, shown.length + (shown.length === 1 ? " mod" : " mods")));
     for (const id of state.picked) if (!ids.has(id)) state.picked.delete(id);
-    if (!shown.length) { grid.replaceChildren(el("p", { class: "empty" }, "No mods match. Change the search or show all mods.")); return; }
-    const cards = el("div", { class: "grid" }, shown.map(card)), bar = bulk(shown);
-    grid.replaceChildren(...(state.picked.size ? [cards, bar] : [bar, cards]));
+    const y = main.scrollTop;
+    grid.replaceChildren(shown.length ? el("div", { class: "grid" }, shown.map(card)) : el("p", { class: "empty" }, "No mods match."),
+      state.selecting ? bulk(shown) : "");
+    main.scrollTop = y;
   }
 
   function card(m) {
-    const picked = state.picked.has(m.id);
-    return el("div", { class: "card" + (picked ? " picked" : "") + (m.active ? "" : " off") },
-      el("button", { onclick: guard(() => openMod(m.id)) }, picture(m),
-        el("span", { class: "words" }, el("span", { class: "name" }, m.name),
-          el("span", { class: "state" }, m.lost ? el("span", { class: "bad" }, "Lost its bake") : statusText[m.status], m.active ? "" : ", turned off"))),
-      el("input", {
-        type: "checkbox", "aria-label": "Select " + m.name, checked: picked,
-        onchange: (e) => { e.target.checked ? state.picked.add(m.id) : state.picked.delete(m.id); fill(); },
-      }));
+    const picked = state.picked.has(m.id), words = el("span", { class: "words" }, el("span", { class: "name", title: m.name }, m.name),
+      el("span", { class: "state" }, m.lost ? el("span", { class: "bad" }, "Lost its bake") : statusText[m.status]));
+    const box = { class: "card" + (picked ? " picked" : "") + (m.active ? "" : " off") };
+    if (state.selecting) {
+      return el("div", box, el("button", {
+        class: "open", role: "checkbox", "aria-checked": String(picked),
+        onclick: () => { if (picked) state.picked.delete(m.id); else state.picked.add(m.id); fill(); },
+      }, picture(m), el("span", { class: "mark" }, icon("check")), words), el("span", { class: "switch dim" }, m.active ? "Enabled" : "Disabled"));
+    }
+    return el("div", box, el("button", { class: "open", onclick: guard(() => openMod(m.id)) }, picture(m), words), onOff(m, fill));
   }
 
   function bulk(shown) {
-    const n = state.picked.size;
-    if (!n) return el("div", { class: "dim hint" }, "Tick mods to bake or unbake several at once.",
-      el("span", { class: "grow" }), el("button", { onclick: () => { shown.forEach((m) => state.picked.add(m.id)); fill(); } }, "Select all shown"));
-    const run = (extra) => guard(() => review([...state.picked].map((mod) => ({ mod, ...extra })), () => { state.picked.clear(); }));
-    return el("div", { class: "bar" }, el("strong", {}, n + (n === 1 ? " mod selected" : " mods selected")),
-      el("button", { class: "quiet", onclick: () => { state.picked.clear(); fill(); } }, "Clear"), el("span", { class: "grow" }),
-      el("button", { onclick: run({ hide: true }) }, "Hide \u201cCreated by\u201d"),
-      el("button", { onclick: run({ bake: false }) }, "Unbake"),
-      el("button", { class: "main", onclick: run({ bake: true }) }, "Bake"));
+    const mods = shown.filter((m) => state.picked.has(m.id)), n = mods.length, none = !n;
+    const run = (extra) => guard(() => review(mods.map((m) => ({ mod: m.id, ...extra })), () => {}));
+    const turn = (on) => guard(async () => { try { await setActive(mods, on); } finally { fill(); } });
+    return el("div", { class: "bar" }, el("strong", {}, none ? "Click mods to select them" : n + " selected"),
+      n < shown.length ? el("button", { class: "quiet", onclick: () => { shown.forEach((m) => state.picked.add(m.id)); fill(); } }, "Select all")
+        : el("button", { class: "quiet", onclick: () => { state.picked.clear(); fill(); } }, "Clear"),
+      el("span", { class: "grow" }),
+      el("button", { disabled: none, onclick: turn(true) }, "Enable"),
+      el("button", { disabled: none, onclick: turn(false) }, "Disable"),
+      el("span", { class: "line" }),
+      el("button", { disabled: none, onclick: run({ hide: true }) }, "Hide \u201cCreated by\u201d"),
+      el("button", { disabled: none, onclick: run({ bake: false }) }, "Unbake"),
+      el("button", { disabled: none, class: "main", onclick: run({ bake: true }) }, "Bake"));
   }
   state.refill = fill;
   fill();
@@ -203,8 +317,8 @@ async function openMod(id, find) {
   state.find = find || null;
   state.presetName = "";
   await fetchMod(id);
+  visit();
   await render();
-  main.scrollTop = 0;
   if (find) $(".find")?.scrollIntoView({ block: "center" });
 }
 
@@ -300,7 +414,8 @@ function renderMod() {
   const leftover = parts.some((f) => f.leftoverOn.length);
 
   const aside = el("aside", {}, picture(m),
-    el("div", {}, el("strong", {}, m.category), el("p", { class: "dim" }, m.author ? "By " + m.author : "", m.active ? "" : (m.author ? ". " : "") + "Turned off")),
+    el("div", {}, el("strong", {}, m.category), el("p", { class: "dim" }, m.author ? "By " + m.author : "")),
+    onOff(m, redraw),
     el("div", { class: "stack" },
       usable && m.status !== "baked" ? el("button", { class: "main", onclick: save({ bake: true }) }, "Bake this look") : null,
       m.status === "baked" || m.status === "partial" ? el("button", { onclick: save({ bake: false }) }, "Unbake") : null,
@@ -309,7 +424,7 @@ function renderMod() {
 
   const content = el("div", {},
     el("section", {},
-      el("button", { class: "quiet", onclick: guard(() => go(state.view)) }, "\u2190 Back"),
+      el("button", { class: "quiet back", onclick: back }, icon("back"), "Back"),
       el("h2", {}, m.name),
       el("p", { class: "dim" }, {
         baked: "Baked. Your look is locked in and the hotkeys are off.", partial: "Some parts are baked and some are not.",
@@ -528,10 +643,12 @@ function renderConflicts() {
         el("button", { onclick: guard(() => openMod(c.parties[0].mod)) }, "Open mod"))
       : el("ul", {}, c.parties.map((p) => el("li", {}, el("span", {}, p.name, p.what ? el("span", { class: "dim" }, "  " + p.what + (p.hotkey ? ", " + p.hotkey : "")) : null,
         p.always ? el("span", { class: "tag" }, "always on") : null),
-        el("button", { onclick: guard(() => openMod(p.mod, p)) }, p.what ? "Change key" : "Open mod")))),
+        el("span", { class: "keys" },
+          c.kind === "part" ? el("button", { onclick: guard(async () => { await setActive(state.mods.filter((m) => m.id === p.mod), false); await render(); }) }, "Disable") : null,
+          el("button", { onclick: guard(() => openMod(p.mod, p)) }, p.what ? "Change key" : "Open mod"))))),
     c.items.length ? el("details", {}, el("summary", {}, "Details (" + c.items.length + ")"), el("div", { class: "items" }, c.items.map((i) => el("div", {}, i)))) : null);
   main.replaceChildren(el("div", { class: "page" }, el("h2", {}, "Conflicts"),
-    el("p", { class: "dim" }, "Checked between the mods that are turned on. Hotkeys that are switched off or baked do not count."),
+    el("p", { class: "dim" }, "Checked between the mods that are enabled. Hotkeys that are switched off or baked do not count."),
     !high.length && !low.length ? el("p", { class: "empty" }, "No conflicts found.") : null,
     high.length ? [el("h3", { class: "group" }, "Fix these"), high.map(issue)] : null,
     low.length ? el("details", { open: !high.length && low.length < 4 }, el("summary", { class: "group" }, "Usually fine (" + low.length + ")"), low.map(issue)) : null));
@@ -563,7 +680,7 @@ async function renderSettings() {
         toast("Found " + state.mods.length + " mods.");
       }),
     }, el("h3", {}, "Mods folder"), el("div", { class: "line" }, dir, el("button", { class: "main" }, "Use this folder")),
-      el("p", { class: "dim" }, "The app only changes .ini files inside this folder. Your mod manager's own files are never touched.")),
+      el("p", { class: "dim" }, "The app only changes .ini files inside this folder. Enabling or disabling a mod renames its folder, the same way FlairX does it.")),
     el("div", { class: "setting" }, el("h3", {}, "Pictures"), el("label", { class: "check" }, el("input", {
       type: "checkbox", checked: settings.blurNsfw,
       onchange: guard(async (e) => { await api("blur", { on: e.target.checked }); state.blur = e.target.checked; }),
@@ -574,8 +691,10 @@ async function renderSettings() {
 
 /* ---------- start ---------- */
 
-for (const b of document.querySelectorAll("nav button")) b.addEventListener("click", guard(() => go(b.dataset.view)));
-$("#refresh").addEventListener("click", guard(async () => { if (await leave()) { await reload(); toast("Up to date."); } }));
+for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", guard(() => go(b.dataset.view, b.dataset.view === "mods" ? "" : undefined)));
+for (const i of document.querySelectorAll("[data-icon]")) i.replaceWith(icon(i.dataset.icon));
+main.addEventListener("scroll", () => { if (state.view === "mods" && !state.mod) state.listY = main.scrollTop; });
 window.addEventListener("beforeunload", (e) => { if (state.mod && pending()) e.preventDefault(); });
 document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, .diff")) e.preventDefault(); });
+history.replaceState(place(), "");
 guard(async () => { await load(); await render(); })();

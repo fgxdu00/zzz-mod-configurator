@@ -8,16 +8,13 @@
 <script type="module" src="app.js"></script>
 </head>
 <body>
-<header class="top">
-  <h1>Mod Configurator</h1>
-  <nav aria-label="Main">
-    <button data-view="mods">Mods</button>
-    <button data-view="conflicts">Conflicts <span id="badge" class="badge" hidden></span></button>
-    <button data-view="history">History</button>
-    <button data-view="settings">Settings</button>
-  </nav>
-  <button id="refresh" class="quiet">Refresh</button>
-</header>
+<nav class="pane" aria-label="Main">
+  <button data-view="mods"><i data-icon="mods"></i>Mods</button>
+  <button data-view="conflicts"><i data-icon="conflicts"></i>Conflicts <span id="badge" class="badge" hidden></span></button>
+  <button data-view="history"><i data-icon="history"></i>History</button>
+  <div id="cats" role="group" aria-label="Characters"></div>
+  <button data-view="settings"><i data-icon="settings"></i>Settings</button>
+</nav>
 <main id="main" tabindex="-1"></main>
 <div id="toast" role="status" aria-live="polite"></div>
 <dialog id="dialog"></dialog>

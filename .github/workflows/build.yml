@@ -37,14 +37,33 @@ jobs:
           # Error messages have the same title, so look for the mod inside the page itself.
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
           $win = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-          $names = @()
-          foreach ($try in 1..10) {
-            $names = @($win.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name })
-            if ($names -contains "Select Hat") { break }
-            Start-Sleep 2
+          function Page { @($win.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition)) }
+          function Await($name) {
+            foreach ($try in 1..12) {
+              if (Page | Where-Object { $_.Current.Name -eq $name }) { "Shown: $name"; return }
+              Start-Sleep 1
+            }
+            throw "the page does not show '$name'"
           }
-          $names | Where-Object { $_ } | Select-Object -Unique
-          if ($names -notcontains "Select Hat") { throw "the page does not show the mods" }
+          Await "Hat enabled"
+          # Open a mod, then press the mouse's back and forward buttons for real.
+          $card = Page | Where-Object { $_.Current.Name -like "Hat*Not baked*" } | Select-Object -First 1
+          $card.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+          Await "Open folder"
+          Add-Type -Name Mouse -Namespace Win -MemberDefinition @"
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+          "@
+          [Win.Mouse]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+          $r = $win.Current.BoundingRectangle
+          [Win.Mouse]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) | Out-Null
+          function Press($button) {
+            [Win.Mouse]::mouse_event(0x80, 0, 0, $button, [UIntPtr]::Zero)
+            [Win.Mouse]::mouse_event(0x100, 0, 0, $button, [UIntPtr]::Zero)
+          }
+          Press 1; Await "Coat enabled"
+          Press 2; Await "Open folder"
           Stop-Process $p
       - uses: actions/upload-artifact@v4
         if: always()

@@ -243,3 +243,28 @@ func TestVersionFollowsTheModManager(t *testing.T) {
 	step("turning a mod off", func() error { return os.Rename(hat, filepath.Join(filepath.Dir(hat), "DISABLED_Hat")) })
 	step("a removed mod", func() error { return os.RemoveAll(filepath.Join(l.root, "Mods", "Cora")) })
 }
+
+func TestSwitchModsOnAndOff(t *testing.T) {
+	l := newLab(t)
+	l.apply(ModChange{Bake: &on})
+	if err := l.SetActive([]string{"Anna/Coat"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if m := l.Mod("Anna/Coat"); m == nil || m.Active || m.ID != "Anna/DISABLED_Coat" {
+		t.Fatalf("not switched off: %+v", m)
+	}
+	h, _ := l.Store.History()
+	if err := l.Undo(h[0].ID, false); err != nil { // the history still finds the mod
+		t.Fatal(err)
+	}
+	if err := l.SetActive([]string{"Anna/DISABLED_Coat"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if !l.Mod("Anna/Coat").Active || l.read() != coat {
+		t.Error("switching a mod changed more than its folder name")
+	}
+	l.put(filepath.Join(l.root, "Mods", "Bella", "DISABLED_Hat", "hat.ini"), hat)
+	if l.SetActive([]string{"Bella/Hat"}, false) == nil {
+		t.Error("a folder with the same name was not noticed")
+	}
+}

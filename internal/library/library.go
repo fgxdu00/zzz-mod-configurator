@@ -4,12 +4,14 @@ package library
 import (
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -80,8 +82,9 @@ type Mod struct {
 	URL      string  `json:"url"`
 	NSFW     bool    `json:"nsfw"`
 	Image    bool    `json:"image"`
-	Status   string  `json:"status"` // baked, partial, open, none
-	Lost     bool    `json:"lost"`   // was baked by this app, but an update replaced the file
+	ImageVer string  `json:"imageVersion"` // changes when the picture does
+	Status   string  `json:"status"`       // baked, partial, open, none
+	Lost     bool    `json:"lost"`         // was baked by this app, but an update replaced the file
 	Files    []*File `json:"files"`
 
 	dir string
@@ -146,6 +149,29 @@ func Scan(dir string) (*Library, error) {
 	return lib, nil
 }
 
+// Version changes whenever something the app shows changes on disk: a mod is added,
+// removed, renamed or edited, gets another picture, or the game saves new values.
+func Version(dir string) string {
+	h := fnv.New64a()
+	add := func(p string, e fs.DirEntry) {
+		if i, err := e.Info(); err == nil && !e.IsDir() {
+			fmt.Fprintln(h, p, i.Size(), i.ModTime().UnixNano())
+		} else {
+			fmt.Fprintln(h, p)
+		}
+	}
+	filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err == nil {
+			add(p, e)
+		}
+		return nil
+	})
+	if st, err := os.Stat(filepath.Join(filepath.Dir(dir), "d3dx_user.ini")); err == nil {
+		add("d3dx_user.ini", fs.FileInfoToDirEntry(st))
+	}
+	return strconv.FormatUint(h.Sum64(), 36)
+}
+
 func (lib *Library) readMod(cat, folder string) *Mod {
 	m := &Mod{
 		ID: cat + "/" + folder, Key: ModKey(cat + "/" + folder), Name: text(clean(folder)), Category: cat,
@@ -162,7 +188,12 @@ func (lib *Library) readMod(cat, folder string) *Mod {
 			m.URL = meta.URL
 		}
 	}
-	m.Image = m.ImagePath() != ""
+	if p := m.ImagePath(); p != "" {
+		m.Image = true
+		if st, err := os.Stat(p); err == nil {
+			m.ImageVer = fmt.Sprintf("%s-%x-%x", filepath.Base(p), st.ModTime().UnixNano(), st.Size())
+		}
+	}
 	filepath.WalkDir(m.dir, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return nil

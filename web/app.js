@@ -51,6 +51,7 @@ const guard = (f) => async (...a) => {
 /* ---------- loading ---------- */
 
 async function load() {
+  const { version } = await api("version"); // first, so a change during loading is noticed later
   const [lib, set] = await Promise.all([api("library"), api("settings")]);
   state.mods = lib.mods;
   state.blur = set.settings.blurNsfw;
@@ -58,7 +59,37 @@ async function load() {
   const n = state.conflicts.filter((c) => c.severity === "high").length;
   $("#badge").textContent = n;
   $("#badge").hidden = !n;
+  state.version = version;
 }
+
+// Follows changes made outside the app, such as mods added or switched in the mod manager.
+let syncing = false;
+async function sync() {
+  if (syncing || document.hidden || !state.version || dialog.open || pending()) return;
+  const typing = document.activeElement?.matches("input[type=text]");
+  if (typing || state.view === "settings") return;
+  syncing = true;
+  try {
+    if ((await api("version")).version === state.version || dialog.open || pending()) return;
+    const id = state.mod?.mod.id;
+    if (!id && state.view === "mods") { await load(); state.refill(); return; }
+    await load();
+    if (id && !state.mods.some((m) => m.key === state.mod.mod.key)) {
+      const name = state.mod.mod.name;
+      state.mod = null;
+      await render();
+      toast(name + " is not in the mods folder any more.");
+      return;
+    }
+    if (dialog.open || pending()) return;
+    if (id) await fetchMod(id);
+    const y = main.scrollTop;
+    await render();
+    main.scrollTop = y;
+  } catch { /* the next try or the next click reports it */ } finally { syncing = false; }
+}
+setInterval(sync, 3000);
+addEventListener("focus", sync);
 
 async function go(view) {
   if (!(await leave())) return;
@@ -89,7 +120,7 @@ async function render() {
 const statusText = { baked: "Baked", partial: "Partly baked", open: "Not baked", none: "No options" };
 
 function picture(m) {
-  const src = "/api/image?id=" + encodeURIComponent(m.id);
+  const src = "/api/image?id=" + encodeURIComponent(m.id) + "&v=" + m.imageVersion;
   return el("span", { class: "clip" }, m.image
     ? el("img", { class: "pic" + (state.blur && m.nsfw ? " blur" : ""), src, alt: "", loading: "lazy" })
     : el("span", { class: "pic" }));
@@ -114,6 +145,8 @@ function renderMods() {
     oninput: (e) => { state.search = e.target.value; fill(); },
   });
   const side = el("div", { class: "side" }), grid = el("div"), tools = el("div", { class: "tools" });
+  const filters = el("div", { class: "filters" });
+  tools.append(search, filters); // the search box stays in place, or it would lose the cursor
   const list = el("div", { class: "list" }, tools, grid);
   main.replaceChildren(el("div", { class: "mods" }, side, list));
 
@@ -125,7 +158,7 @@ function renderMods() {
     side.replaceChildren(
       el("button", { "aria-pressed": String(!state.cat), onclick: pick("") }, "Everyone", el("span", {}, all.length)),
       ...[...counts].map(([c, n]) => el("button", { "aria-pressed": String(state.cat === c), onclick: pick(c) }, c, el("span", {}, n))));
-    tools.replaceChildren(search,
+    filters.replaceChildren(
       segment([["active", "Turned on"], ["all", "All mods"]], state.show, (v) => { state.show = v; fill(); }, "Which mods"),
       segment([["all", "Any"], ["baked", "Baked"], ["open", "Not baked"]], state.status, (v) => { state.status = v; fill(); }, "Bake status"));
     const shown = all.filter((m) => !state.cat || m.category === state.cat);
@@ -159,6 +192,7 @@ function renderMods() {
       el("button", { onclick: run({ bake: false }) }, "Unbake"),
       el("button", { class: "main", onclick: run({ bake: true }) }, "Bake"));
   }
+  state.refill = fill;
   fill();
 }
 

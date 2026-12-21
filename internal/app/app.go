@@ -120,6 +120,18 @@ func (a *App) Library() (*library.Library, error) {
 	return a.lib, nil
 }
 
+// Version tells the window whether anything changed on disk since it last looked.
+func (a *App) Version() (string, error) {
+	set, err := a.Store.Settings()
+	if err != nil {
+		return "", err
+	}
+	if set.ModsDir == "" {
+		return "", ErrNoFolder
+	}
+	return library.Version(set.ModsDir), nil
+}
+
 func (a *App) Mod(id string) *library.Mod {
 	a.mu.Lock()
 	defer a.mu.Unlock()

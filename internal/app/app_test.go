@@ -218,3 +218,28 @@ func TestConflicts(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionFollowsTheModManager(t *testing.T) {
+	l := newLab(t)
+	last := ""
+	step := func(what string, change func() error) {
+		t.Helper()
+		if err := change(); err != nil {
+			t.Fatal(err)
+		}
+		v, err := l.Version()
+		if err != nil || v == last {
+			t.Errorf("%s was not noticed (%v)", what, err)
+		}
+		if again, _ := l.Version(); again != v {
+			t.Errorf("%s: the version changes by itself", what)
+		}
+		last = v
+	}
+	hat := filepath.Join(l.root, "Mods", "Bella", "Hat")
+	step("start", func() error { return nil })
+	step("a new mod", func() error { l.put(filepath.Join(l.root, "Mods", "Cora", "Bag", "bag.ini"), coat); return nil })
+	step("a new picture", func() error { l.put(filepath.Join(hat, "minitile.jpg"), "x"); return nil })
+	step("turning a mod off", func() error { return os.Rename(hat, filepath.Join(filepath.Dir(hat), "DISABLED_Hat")) })
+	step("a removed mod", func() error { return os.RemoveAll(filepath.Join(l.root, "Mods", "Cora")) })
+}

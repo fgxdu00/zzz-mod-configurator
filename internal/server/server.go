@@ -113,6 +113,10 @@ func (s *Server) routes() http.Handler {
 		}
 		reply(w, map[string]any{"mods": lib.Mods, "dir": lib.Dir}, nil)
 	})
+	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
+		v, err := a.Version()
+		reply(w, map[string]string{"version": v}, err)
+	})
 	mux.HandleFunc("GET /api/mod", func(w http.ResponseWriter, r *http.Request) {
 		m := a.Mod(r.URL.Query().Get("id"))
 		if m == nil {

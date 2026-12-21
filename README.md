@@ -14,6 +14,9 @@ It never creates mods and never deletes any part of one.
 - **Presets**: saves a look under a name.
 - **History**: undoes any save, byte for byte.
 
+The app follows the mods folder by itself: mods you add, remove or switch in the mod manager show up
+within a few seconds, with their pictures.
+
 You see every changed line before it is saved. After saving, press F10 in game.
 
 ## Start

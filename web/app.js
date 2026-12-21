@@ -1,0 +1,547 @@
+const $ = (s, r = document) => r.querySelector(s);
+const main = $("#main"), dialog = $("#dialog"), toastBox = $("#toast");
+
+// Builds an element. Text always goes in as text, never as HTML.
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k === "class") n.className = v;
+    else if (k === "value" || k === "checked" || k === "disabled") n[k] = v;
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  n.append(...kids.flat(9).filter((x) => x != null && x !== false));
+  return n;
+}
+
+async function api(path, body) {
+  let r;
+  try {
+    r = await fetch("/api/" + path, body === undefined ? {} : {
+      method: "POST", headers: { "Content-Type": "application/json", "X-ZMC": "1" }, body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("The app stopped. Close this window and open it again.");
+  }
+  const data = await r.json().catch(() => ({ error: "Unexpected answer from the app." }));
+  if (!r.ok) throw Object.assign(new Error(data.error), data);
+  return data;
+}
+
+const state = {
+  view: "mods", mods: [], conflicts: [], blur: false,
+  cat: "", search: "", show: "active", status: "all", picked: new Set(),
+  mod: null, find: null, edits: {}, hide: null, presetName: "",
+};
+
+let toastTimer;
+function toast(text, action, bad) {
+  clearTimeout(toastTimer);
+  toastBox.replaceChildren(el("span", { class: bad ? "bad" : "" }, text),
+    action ? el("button", { onclick: () => { toastBox.replaceChildren(); action.run(); } }, action.label) : "");
+  toastTimer = setTimeout(() => toastBox.replaceChildren(), bad ? 12000 : 9000);
+}
+const guard = (f) => async (...a) => {
+  try { await f(...a); } catch (e) {
+    if (e.needFolder) { state.view = "settings"; await render(); } else toast(e.message, null, true);
+  }
+};
+
+/* ---------- loading ---------- */
+
+async function load() {
+  const [lib, set] = await Promise.all([api("library"), api("settings")]);
+  state.mods = lib.mods;
+  state.blur = set.settings.blurNsfw;
+  state.conflicts = await api("conflicts");
+  const n = state.conflicts.filter((c) => c.severity === "high").length;
+  $("#badge").textContent = n;
+  $("#badge").hidden = !n;
+}
+
+async function go(view) {
+  if (!(await leave())) return;
+  state.view = view;
+  state.mod = null;
+  await render();
+  main.scrollTop = 0;
+}
+
+const pending = () => state.hide !== null || Object.values(state.edits).some((e) =>
+  Object.keys(e.values).length + Object.keys(e.bindings).length + Object.keys(e.hotkeyOn).length);
+
+function leave() {
+  if (!state.mod || !pending()) return Promise.resolve(true);
+  return ask("Leave without saving?", "Your changes to this mod are not saved yet.", "Leave");
+}
+
+async function render() {
+  for (const b of document.querySelectorAll("nav button")) {
+    if (b.dataset.view === state.view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
+  if (state.mod) return renderMod();
+  await { mods: renderMods, conflicts: renderConflicts, history: renderHistory, settings: renderSettings }[state.view]();
+}
+
+/* ---------- mods ---------- */
+
+const statusText = { baked: "Baked", partial: "Partly baked", open: "Not baked", none: "No options" };
+
+function picture(m) {
+  const src = "/api/image?id=" + encodeURIComponent(m.id);
+  return el("span", { class: "clip" }, m.image
+    ? el("img", { class: "pic" + (state.blur && m.nsfw ? " blur" : ""), src, alt: "", loading: "lazy" })
+    : el("span", { class: "pic" }));
+}
+
+function visible() {
+  const q = state.search.trim().toLowerCase();
+  return state.mods.filter((m) =>
+    (state.show === "all" || m.active) &&
+    (state.status === "all" || (state.status === "baked" ? m.status === "baked" : m.status === "open" || m.status === "partial")) &&
+    (!q || (m.name + " " + m.category + " " + m.author).toLowerCase().includes(q)));
+}
+
+function segment(options, value, set, label) {
+  return el("div", { class: "seg", role: "group", "aria-label": label }, options.map(([v, t]) =>
+    el("button", { "aria-pressed": String(v === value), onclick: () => set(v) }, t)));
+}
+
+function renderMods() {
+  const search = el("input", {
+    type: "search", placeholder: "Search mods", "aria-label": "Search mods", value: state.search,
+    oninput: (e) => { state.search = e.target.value; fill(); },
+  });
+  const side = el("div", { class: "side" }), grid = el("div"), tools = el("div", { class: "tools" });
+  const list = el("div", { class: "list" }, tools, grid);
+  main.replaceChildren(el("div", { class: "mods" }, side, list));
+
+  function fill() {
+    const all = visible(), counts = new Map();
+    for (const m of all) counts.set(m.category, (counts.get(m.category) || 0) + 1);
+    if (state.cat && !counts.has(state.cat)) state.cat = "";
+    const pick = (c) => () => { state.cat = c; fill(); list.scrollTop = 0; };
+    side.replaceChildren(
+      el("button", { "aria-pressed": String(!state.cat), onclick: pick("") }, "Everyone", el("span", {}, all.length)),
+      ...[...counts].map(([c, n]) => el("button", { "aria-pressed": String(state.cat === c), onclick: pick(c) }, c, el("span", {}, n))));
+    tools.replaceChildren(search,
+      segment([["active", "Turned on"], ["all", "All mods"]], state.show, (v) => { state.show = v; fill(); }, "Which mods"),
+      segment([["all", "Any"], ["baked", "Baked"], ["open", "Not baked"]], state.status, (v) => { state.status = v; fill(); }, "Bake status"));
+    const shown = all.filter((m) => !state.cat || m.category === state.cat);
+    const ids = new Set(shown.map((m) => m.id));
+    for (const id of state.picked) if (!ids.has(id)) state.picked.delete(id);
+    if (!shown.length) { grid.replaceChildren(el("p", { class: "empty" }, "No mods match. Change the search or show all mods.")); return; }
+    const cards = el("div", { class: "grid" }, shown.map(card)), bar = bulk(shown);
+    grid.replaceChildren(...(state.picked.size ? [cards, bar] : [bar, cards]));
+  }
+
+  function card(m) {
+    const picked = state.picked.has(m.id);
+    return el("div", { class: "card" + (picked ? " picked" : "") + (m.active ? "" : " off") },
+      el("button", { onclick: guard(() => openMod(m.id)) }, picture(m),
+        el("span", { class: "words" }, el("span", { class: "name" }, m.name),
+          el("span", { class: "state" }, m.lost ? el("span", { class: "bad" }, "Lost its bake") : statusText[m.status], m.active ? "" : ", turned off"))),
+      el("input", {
+        type: "checkbox", "aria-label": "Select " + m.name, checked: picked,
+        onchange: (e) => { e.target.checked ? state.picked.add(m.id) : state.picked.delete(m.id); fill(); },
+      }));
+  }
+
+  function bulk(shown) {
+    const n = state.picked.size;
+    if (!n) return el("div", { class: "dim hint" }, "Tick mods to bake or unbake several at once.",
+      el("span", { class: "grow" }), el("button", { onclick: () => { shown.forEach((m) => state.picked.add(m.id)); fill(); } }, "Select all shown"));
+    const run = (extra) => guard(() => review([...state.picked].map((mod) => ({ mod, ...extra })), () => { state.picked.clear(); }));
+    return el("div", { class: "bar" }, el("strong", {}, n + (n === 1 ? " mod selected" : " mods selected")),
+      el("button", { class: "quiet", onclick: () => { state.picked.clear(); fill(); } }, "Clear"), el("span", { class: "grow" }),
+      el("button", { onclick: run({ hide: true }) }, "Hide \u201cCreated by\u201d"),
+      el("button", { onclick: run({ bake: false }) }, "Unbake"),
+      el("button", { class: "main", onclick: run({ bake: true }) }, "Bake"));
+  }
+  fill();
+}
+
+/* ---------- one mod ---------- */
+
+async function openMod(id, find) {
+  if (!(await leave())) return;
+  state.find = find || null;
+  state.presetName = "";
+  await fetchMod(id);
+  await render();
+  main.scrollTop = 0;
+  if (find) $(".find")?.scrollIntoView({ block: "center" });
+}
+
+async function fetchMod(id) {
+  state.mod = await api("mod?id=" + encodeURIComponent(id));
+  state.edits = {};
+  state.hide = null;
+  for (const f of state.mod.mod.files) state.edits[f.rel] = { hash: f.hash, values: {}, bindings: {}, hotkeyOn: {} };
+}
+
+function changeSet(extra = {}) {
+  const files = {};
+  for (const [rel, e] of Object.entries(state.edits)) {
+    if (Object.keys(e.values).length + Object.keys(e.bindings).length + Object.keys(e.hotkeyOn).length) files[rel] = e;
+  }
+  const c = { mod: state.mod.mod.id, files, ...extra };
+  if (state.hide !== null) c.hide = state.hide;
+  return [c];
+}
+
+function renderMod() {
+  const { mod: m, presets, backups } = state.mod;
+  const files = m.files.filter((f) => f.options.length || f.hotkeys.length);
+  const parts = files.filter((f) => !f.off), spare = files.filter((f) => f.off);
+  const redraw = () => { const y = main.scrollTop; renderMod(); main.scrollTop = y; };
+  const name = (f) => (files.length > 1 ? el("p", { class: "file" }, f.rel) : null);
+  const current = (f, o) => state.edits[f.rel].values[o.var] ?? o.current;
+
+  function setValue(f, o, v) {
+    const e = state.edits[f.rel].values;
+    if (v === o.current) delete e[o.var]; else e[o.var] = v;
+  }
+
+  function option(f, o) {
+    const v = current(f, o);
+    let input;
+    if (o.kind === "number") {
+      input = el("input", {
+        type: "text", inputmode: "decimal", value: v, "aria-label": o.label,
+        onchange: (e) => {
+          const x = e.target.value.trim().replace(",", ".");
+          if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(x)) { toast(o.label + " needs a number.", null, true); e.target.value = v; return; }
+          setValue(f, o, x); redraw();
+        },
+      });
+    } else {
+      input = segment(o.values.map((x) => [x, x]), v, (x) => { setValue(f, o, x); redraw(); }, o.label);
+    }
+    return el("div", { class: "row" + (o.var in state.edits[f.rel].values ? " changed" : "") }, el("span", {}, o.label), el("div", {}, input));
+  }
+
+  function options(list) {
+    const look = [], menus = [];
+    for (const f of list) {
+      const a = f.options.filter((o) => !o.menu), b = f.options.filter((o) => o.menu);
+      if (a.length) look.push(name(f), a.map((o) => option(f, o)));
+      if (b.length) menus.push(name(f), b.map((o) => option(f, o)));
+    }
+    return [look, menus.length ? el("details", { open: menus.flat(2).some((n) => n?.classList.contains("changed")) },
+      el("summary", {}, "In-game menu settings"), menus) : null];
+  }
+
+  function hotkey(f, h) {
+    const e = state.edits[f.rel];
+    const on = e.hotkeyOn[h.line] ?? h.on;
+    const changed = h.line in e.hotkeyOn || h.bindings.some((b) => b.line in e.bindings);
+    const found = state.find && state.find.file === f.rel && state.find.line === h.line;
+    return el("div", { class: "hot" + (on ? "" : " off") + (changed ? " changed" : "") + (found ? " find" : "") },
+      el("span", {}, h.label),
+      el("div", { class: "keys" }, h.bindings.map((b) => [
+        b.kind === "back" ? el("span", { class: "dim" }, "back") : null,
+        el("button", {
+          class: "key", title: "Change this key", "aria-label": h.label + ": " + b.label + ". Change this key",
+          onclick: guard(async () => {
+            const r = await recordKey(h.label, m.id);
+            if (!r) return;
+            if (r === b.raw) delete e.bindings[b.line]; else e.bindings[b.line] = r;
+            redraw();
+          }),
+        }, b.line in e.bindings ? pretty(e.bindings[b.line]) : b.label),
+      ])),
+      el("label", { class: "check" }, el("input", {
+        type: "checkbox", checked: on,
+        onchange: (ev) => { if (ev.target.checked === h.on) delete e.hotkeyOn[h.line]; else e.hotkeyOn[h.line] = ev.target.checked; redraw(); },
+      }), "On"));
+  }
+
+  const hotkeys = (list) => list.filter((f) => f.hotkeys.length).map((f) => [name(f), f.hotkeys.map((h) => hotkey(f, h))]);
+  const credits = m.files.filter((f) => !f.off).flatMap((f) => f.credits), hidden = m.files.reduce((n, f) => n + (f.off ? 0 : f.hidden), 0);
+  const edited = m.files.some((f) => f.edited);
+  const save = (extra) => guard(() => review(changeSet(extra), () => {}));
+  const usable = m.status !== "none";
+  const leftover = parts.some((f) => f.leftoverOn.length);
+
+  const aside = el("aside", {}, picture(m),
+    el("div", {}, el("strong", {}, m.category), el("p", { class: "dim" }, m.author ? "By " + m.author : "", m.active ? "" : (m.author ? ". " : "") + "Turned off")),
+    el("div", { class: "stack" },
+      usable && m.status !== "baked" ? el("button", { class: "main", onclick: save({ bake: true }) }, "Bake this look") : null,
+      m.status === "baked" || m.status === "partial" ? el("button", { onclick: save({ bake: false }) }, "Unbake") : null,
+      el("button", { onclick: guard(() => api("open", { mod: m.id })) }, "Open folder"),
+      m.url ? el("button", { onclick: guard(() => api("open", { mod: m.id, what: "page" })) }, "Open mod page") : null));
+
+  const content = el("div", {},
+    el("section", {},
+      el("button", { class: "quiet", onclick: guard(() => go(state.view)) }, "\u2190 Back"),
+      el("h2", {}, m.name),
+      el("p", { class: "dim" }, {
+        baked: "Baked. Your look is locked in and the hotkeys are off.", partial: "Some parts are baked and some are not.",
+        open: "Not baked. The hotkeys work in game.", none: "This mod has no options or hotkeys to change.",
+      }[m.status])),
+    m.lost ? el("div", { class: "note" }, el("span", {}, "This mod's config was replaced, probably by an update, so your bake is gone."),
+      el("button", { onclick: guard(() => review([{ mod: m.id, restore: true }], () => {})) }, "Put my look back")) : null,
+    leftover ? el("div", { class: "note" }, el("span", {}, "The game can still load old values over this bake."),
+      el("button", { onclick: save({ bake: true }) }, "Finish the bake")) : null,
+    parts.some((f) => f.options.length) ? el("section", {}, el("h3", {}, "Look"),
+      el("p", { class: "dim" }, "Numbers are the same steps the mod's hotkeys go through."), options(parts)) : null,
+    parts.some((f) => f.hotkeys.length) ? el("section", {}, el("h3", {}, "Hotkeys"),
+      el("p", { class: "dim" }, "Click a key to change it. Untick one to switch it off."), hotkeys(parts)) : null,
+    credits.length || hidden ? el("section", {}, el("h3", {}, "\u201cCreated by\u201d message"),
+      el("label", { class: "check" }, el("input", {
+        type: "checkbox", checked: state.hide ?? !credits.length,
+        onchange: (e) => { state.hide = e.target.checked === !credits.length ? null : e.target.checked; redraw(); },
+      }), "Hide the green text at the bottom left"),
+      credits.length ? el("p", { class: "dim" }, [...new Set(credits)].join(", ")) : null) : null,
+    parts.some((f) => f.options.length) ? presetSection() : null,
+    spare.length ? el("section", {}, el("details", {}, el("summary", {}, "Unused configs in this mod (" + spare.length + ")"),
+      el("p", { class: "dim" }, "The game does not load these files."), options(spare), hotkeys(spare))) : null,
+    edited || Object.keys(backups).length ? el("section", {}, el("h3", {}, "Go back"),
+      edited ? el("div", { class: "row" }, el("span", {}, "Everything this app changed"),
+        el("div", {}, el("button", { onclick: guard(() => review([{ mod: m.id, reset: true }], () => {})) }, "Undo it all"))) : null,
+      Object.keys(backups).length ? el("details", {}, el("summary", {}, "Older backups made by other tools"),
+        Object.entries(backups).map(([rel, list]) => list.map((b) => el("div", { class: "row" }, el("span", {}, b),
+          el("div", {}, el("button", {
+            onclick: guard(() => review([{ mod: m.id, files: { [rel]: { hash: m.files.find((f) => f.rel === rel).hash, from: b } } }], () => {})),
+          }, "Use this backup")))))) : null) : null,
+    pending() ? el("div", { class: "bar" }, el("strong", {}, "Unsaved changes"), el("span", { class: "grow" }),
+      el("button", { onclick: guard(async () => { await fetchMod(m.id); redraw(); }) }, "Discard"),
+      usable && m.status === "open" ? el("button", { onclick: save({}) }, "Save, keep hotkeys") : null,
+      usable && m.status === "open" ? el("button", { class: "main", onclick: save({ bake: true }) }, "Save and bake")
+        : el("button", { class: "main", onclick: save({}) }, "Save")) : null);
+
+  function presetSection() {
+    const values = () => Object.fromEntries(parts.filter((f) => f.options.length)
+      .map((f) => [f.rel.toLowerCase(), Object.fromEntries(f.options.filter((o) => !o.menu).map((o) => [o.var, current(f, o)]))]));
+    const box = el("input", { type: "text", placeholder: "Name this look", "aria-label": "Preset name", maxlength: 60, value: state.presetName,
+      oninput: (e) => { state.presetName = e.target.value; } });
+    const reload = async () => { state.mod.presets = (await api("mod?id=" + encodeURIComponent(m.id))).presets; redraw(); };
+    return el("section", {}, el("h3", {}, "Presets"),
+      presets.map((p) => el("div", { class: "row" }, el("span", {}, p.name), el("div", { class: "keys" },
+        el("button", {
+          onclick: () => {
+            for (const f of parts) for (const o of f.options) {
+              const v = p.values[f.rel.toLowerCase()]?.[o.var];
+              if (v !== undefined && (o.kind === "number" || o.values.includes(v))) setValue(f, o, v);
+            }
+            redraw();
+            toast(pending() ? "Picked \u201c" + p.name + "\u201d. Save to use it in game." : "You already have this look.");
+          },
+        }, "Use"),
+        el("button", {
+          class: "quiet", onclick: guard(async () => {
+            if (await ask("Delete this preset?", "\u201c" + p.name + "\u201d will be gone. The mod itself does not change.", "Delete")) {
+              await api("preset/delete", { mod: m.id, name: p.name }); await reload();
+            }
+          }),
+        }, "Delete")))),
+      el("form", {
+        class: "keys", onsubmit: guard(async (e) => {
+          e.preventDefault();
+          if (presets.some((p) => p.name.toLowerCase() === box.value.trim().toLowerCase()) &&
+            !(await ask("Replace this preset?", "There already is a preset with that name.", "Replace"))) return;
+          await api("preset", { mod: m.id, preset: { name: box.value, values: values(), time: new Date().toISOString() } });
+          state.presetName = "";
+          await reload();
+          toast("Preset saved.");
+        }),
+      }, box, el("button", {}, "Save this look as a preset")));
+  }
+  main.replaceChildren(el("div", { class: "mod" }, aside, content));
+}
+
+/* ---------- hotkey recorder ---------- */
+
+const codes = {
+  ArrowLeft: "VK_LEFT", ArrowRight: "VK_RIGHT", ArrowUp: "VK_UP", ArrowDown: "VK_DOWN", Enter: "VK_RETURN", NumpadEnter: "VK_RETURN",
+  Space: "VK_SPACE", Backspace: "VK_BACK", Tab: "VK_TAB", Delete: "VK_DELETE", Insert: "VK_INSERT", Home: "VK_HOME", End: "VK_END",
+  PageUp: "VK_PRIOR", PageDown: "VK_NEXT", CapsLock: "VK_CAPITAL", Pause: "VK_PAUSE", ScrollLock: "VK_SCROLL",
+  Semicolon: "VK_OEM_1", Slash: "VK_OEM_2", Backquote: "VK_OEM_3", BracketLeft: "VK_OEM_4", Backslash: "VK_OEM_5", BracketRight: "VK_OEM_6",
+  Quote: "VK_OEM_7", Comma: "VK_OEM_COMMA", Period: "VK_OEM_PERIOD", Minus: "VK_OEM_MINUS", Equal: "VK_OEM_PLUS",
+  NumpadMultiply: "VK_MULTIPLY", NumpadAdd: "VK_ADD", NumpadSubtract: "VK_SUBTRACT", NumpadDecimal: "VK_DECIMAL", NumpadDivide: "VK_DIVIDE",
+};
+const signs = {
+  LEFT: "\u2190", RIGHT: "\u2192", UP: "\u2191", DOWN: "\u2193", RETURN: "Enter", BACK: "Backspace", PRIOR: "Page Up", NEXT: "Page Down",
+  OEM_1: ";", OEM_2: "/", OEM_3: "`", OEM_4: "[", OEM_5: "\\", OEM_6: "]", OEM_7: "'", OEM_COMMA: ",", OEM_PERIOD: ".", OEM_MINUS: "-", OEM_PLUS: "=",
+  MULTIPLY: "Num *", ADD: "Num +", SUBTRACT: "Num -", DECIMAL: "Num .", DIVIDE: "Num /", CTRL: "Ctrl", ALT: "Alt", SHIFT: "Shift",
+};
+function pretty(raw) {
+  return raw.split(/\s+/).filter((t) => !/^no_/i.test(t)).map((t) => {
+    const u = t.toUpperCase().replace(/^VK_/, "");
+    if (signs[u]) return signs[u];
+    if (u.startsWith("NUMPAD")) return "Num " + u.slice(6);
+    return u.length > 1 && !/^F\d+$/.test(u) ? u[0] + u.slice(1).toLowerCase() : u;
+  }).join(" + ");
+}
+function fromEvent(e) {
+  let k = codes[e.code];
+  if (!k) {
+    const x = /^(?:Key([A-Z])|Digit(\d)|Numpad(\d)|(F\d{1,2}))$/.exec(e.code);
+    if (!x) return null;
+    k = x[1] || x[2] || (x[3] ? "VK_NUMPAD" + x[3] : "VK_" + x[4]);
+  }
+  const mods = { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey };
+  if (!e.ctrlKey && !e.altKey && !e.shiftKey) return "no_modifiers " + k;
+  const names = Object.keys(mods);
+  return [...names.filter((n) => mods[n]), ...names.filter((n) => !mods[n]).map((n) => "no_" + n), k].join(" ");
+}
+
+function recordKey(label, mod) {
+  return new Promise((done) => {
+    let combo = "", run = 0;
+    const box = el("div", { class: "press", tabindex: 0, role: "button", "aria-label": "Press the new hotkey" }, "Press the new hotkey");
+    const info = el("div", { role: "status" });
+    const free = el("div", { class: "keys" });
+    const ok = el("button", { class: "main", disabled: true, onclick: () => finish(combo) }, "Use this key");
+    const pick = async (raw) => {
+      combo = raw;
+      box.textContent = pretty(raw);
+      const mine = ++run;
+      try {
+        const r = await api("keys?mod=" + encodeURIComponent(mod) + "&combo=" + encodeURIComponent(raw));
+        if (mine !== run) return;
+        info.replaceChildren(r.clashes.length
+          ? el("p", { class: "bad" }, "Already used by " + r.clashes.slice(0, 5).join(", ") + (r.clashes.length > 5 ? " and " + (r.clashes.length - 5) + " more" : "") + ". You can still use it.")
+          : el("p", { class: "good" }, "This key is free."));
+        ok.disabled = false;
+      } catch (e) { if (mine === run) { info.replaceChildren(el("p", { class: "bad" }, e.message)); ok.disabled = true; } }
+    };
+    box.addEventListener("keydown", (e) => {
+      if (e.code === "Escape" || (e.code === "Tab" && !e.ctrlKey && !e.altKey)) return;
+      e.preventDefault(); e.stopPropagation();
+      const raw = fromEvent(e);
+      if (raw) pick(raw);
+    });
+    const finish = show(true, "New key for " + label, [box, info, el("p", { class: "dim gap" }, "Free keys:"), free],
+      (close) => [el("button", { onclick: () => close(null) }, "Cancel"), ok], done);
+    box.focus();
+    api("keys").then((r) => free.replaceChildren(...(r.free || []).map((k) => el("button", { class: "key", onclick: () => { pick(k); box.focus(); } }, pretty(k))))).catch(() => {});
+  });
+}
+
+/* ---------- dialogs ---------- */
+
+function show(small, title, body, footer, done) {
+  let result = null;
+  const close = (v) => { result = v; dialog.close(); };
+  dialog.className = small ? "small" : "";
+  dialog.replaceChildren(el("header", {}, el("h2", { id: "dt" }, title)), el("div", { class: "body" }, body), el("footer", {}, footer(close)));
+  dialog.setAttribute("aria-labelledby", "dt");
+  dialog.onclose = () => { dialog.replaceChildren(); done(result); };
+  dialog.showModal();
+  return close;
+}
+const ask = (title, text, yes) => new Promise((done) =>
+  show(true, title, el("p", {}, text), (close) => [el("button", { onclick: () => close(false) }, "Cancel"),
+    el("button", { class: "main", onclick: () => close(true) }, yes)], (v) => done(Boolean(v))));
+
+// Shows what a change does to the files and saves it after a yes.
+async function review(changes, after) {
+  const plan = await api("preview", changes);
+  if (!plan.files.length) { toast("Nothing to change. " + (changes.length > 1 ? "These mods are" : "This mod is") + " already like that."); return; }
+  const one = plan.files.length === 1;
+  const body = [
+    el("p", { class: "dim" }, "A copy of " + (one ? "the file" : "every file") + " is kept, so you can undo this at any time."),
+    plan.files.map((f) => el("div", {},
+      el("p", { class: "file" }, f.name + ", " + f.file),
+      f.notes.map((n) => el("p", {}, n)),
+      el("details", { open: one }, el("summary", {}, "Changed lines"),
+        el("div", { class: "diff" }, f.diff.map((d) => el("div", { class: d.op === "+" ? "add" : d.op === "-" ? "del" : "dim" }, d.op + " " + d.text)))))),
+  ];
+  const yes = await new Promise((done) => show(false, "Save these changes?", body, (close) => [
+    el("button", { onclick: () => close(false) }, "Cancel"),
+    el("button", { class: "main", onclick: () => close(true) }, one ? "Save" : "Save " + plan.files.length + " files")], done));
+  if (!yes) return;
+  await api("apply", changes);
+  after();
+  await reload();
+  const last = (await api("history"))[0];
+  toast("Saved. Press F10 in game to load it.", { label: "Undo", run: guard(() => undo(last)) });
+}
+
+async function reload() {
+  const id = state.mod?.mod.id, find = state.find;
+  await load();
+  if (id) { await fetchMod(id); state.find = find; }
+  const y = main.scrollTop;
+  await render();
+  main.scrollTop = y;
+}
+
+async function undo(entry, force = false) {
+  try {
+    await api("undo", { id: entry.id, force });
+  } catch (e) {
+    if (!e.changed) throw e;
+    if (await ask("Go back anyway?", "The file was changed again after this. Going back also drops those later changes. You can undo that too.", "Go back")) return undo(entry, true);
+    return;
+  }
+  await reload();
+  toast("Undone. Press F10 in game to load it.");
+}
+
+/* ---------- conflicts ---------- */
+
+function renderConflicts() {
+  const high = state.conflicts.filter((c) => c.severity === "high"), low = state.conflicts.filter((c) => c.severity !== "high");
+  const issue = (c) => el("div", { class: "issue" }, el("h3", {}, c.title), el("p", { class: "dim" }, c.detail),
+    c.kind === "lost" || c.kind === "leftover"
+      ? el("div", { class: "actions" },
+        el("button", { class: "main", onclick: guard(() => review([c.kind === "lost" ? { mod: c.parties[0].mod, restore: true } : { mod: c.parties[0].mod, bake: true }], () => {})) },
+          c.kind === "lost" ? "Put my look back" : "Finish the bake"),
+        el("button", { onclick: guard(() => openMod(c.parties[0].mod)) }, "Open mod"))
+      : el("ul", {}, c.parties.map((p) => el("li", {}, el("span", {}, p.name, p.what ? el("span", { class: "dim" }, "  " + p.what + (p.hotkey ? ", " + p.hotkey : "")) : null,
+        p.always ? el("span", { class: "tag" }, "always on") : null),
+        el("button", { onclick: guard(() => openMod(p.mod, p)) }, p.what ? "Change key" : "Open mod")))),
+    c.items.length ? el("details", {}, el("summary", {}, "Details (" + c.items.length + ")"), el("div", { class: "items" }, c.items.map((i) => el("div", {}, i)))) : null);
+  main.replaceChildren(el("div", { class: "page" }, el("h2", {}, "Conflicts"),
+    el("p", { class: "dim" }, "Checked between the mods that are turned on. Hotkeys that are switched off or baked do not count."),
+    !high.length && !low.length ? el("p", { class: "empty" }, "No conflicts found.") : null,
+    high.length ? [el("h3", { class: "group" }, "Fix these"), high.map(issue)] : null,
+    low.length ? el("details", { open: !high.length && low.length < 4 }, el("summary", { class: "group" }, "Usually fine (" + low.length + ")"), low.map(issue)) : null));
+}
+
+/* ---------- history ---------- */
+
+async function renderHistory() {
+  const list = await api("history");
+  main.replaceChildren(el("div", { class: "page" }, el("h2", {}, "History"),
+    el("p", { class: "dim" }, "Every save, newest first. Undoing puts the files back exactly as they were."),
+    list.length ? list.map((h) => el("div", { class: "issue" },
+      el("h3", {}, h.title), el("p", { class: "dim" }, new Date(h.time).toLocaleString() + (h.undone ? ", undone" : "")),
+      el("details", {}, el("summary", {}, h.files.length === 1 ? "1 file" : h.files.length + " files"),
+        el("div", { class: "items" }, h.files.map((f) => el("div", {}, f.path)))),
+      h.undone ? null : el("div", { class: "actions" }, el("button", { onclick: guard(() => undo(h)) }, "Undo"))))
+      : el("p", { class: "empty" }, "Nothing saved yet. Your changes will show up here.")));
+}
+
+/* ---------- settings ---------- */
+
+async function renderSettings() {
+  const { settings, dataDir } = await api("settings");
+  const dir = el("input", { type: "text", value: settings.modsDir, "aria-label": "Mods folder", placeholder: "Paste the path of your mod manager or Mods folder" });
+  main.replaceChildren(el("div", { class: "page" }, el("h2", {}, "Settings"),
+    el("form", {
+      class: "setting", onsubmit: guard(async (e) => {
+        e.preventDefault(); await api("folder", { dir: dir.value }); await load(); state.view = "mods"; await render();
+        toast("Found " + state.mods.length + " mods.");
+      }),
+    }, el("h3", {}, "Mods folder"), el("div", { class: "line" }, dir, el("button", { class: "main" }, "Use this folder")),
+      el("p", { class: "dim" }, "The app only changes .ini files inside this folder. Your mod manager's own files are never touched.")),
+    el("div", { class: "setting" }, el("h3", {}, "Pictures"), el("label", { class: "check" }, el("input", {
+      type: "checkbox", checked: settings.blurNsfw,
+      onchange: guard(async (e) => { await api("blur", { on: e.target.checked }); state.blur = e.target.checked; }),
+    }), "Blur pictures of mods marked NSFW")),
+    el("div", { class: "setting" }, el("h3", {}, "Backups and presets"), el("p", { class: "dim" }, dataDir),
+      el("div", {}, el("button", { onclick: guard(() => api("open", { what: "data" })) }, "Open folder")))));
+}
+
+/* ---------- start ---------- */
+
+for (const b of document.querySelectorAll("nav button")) b.addEventListener("click", guard(() => go(b.dataset.view)));
+$("#refresh").addEventListener("click", guard(async () => { if (await leave()) { await reload(); toast("Up to date."); } }));
+window.addEventListener("beforeunload", (e) => { if (state.mod && pending()) e.preventDefault(); });
+document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, .diff")) e.preventDefault(); });
+guard(async () => { await load(); await render(); })();

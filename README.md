@@ -1,0 +1,53 @@
+# ZZZ Mod Configurator
+
+A Windows app that changes the settings of Zenless Zone Zero mods (ZZMI `.ini` mods).
+It never creates mods and never deletes any part of one.
+
+## What it does
+
+- **Bake**: locks the look you picked and switches the mod's hotkeys off. Works on many mods at once.
+- **Unbake**: brings the hotkeys back and keeps your look. Also works on files baked by ZZ Bind Manager.
+- **Hotkeys**: change a key or switch it off. The app warns if something else uses that key.
+- **"Created by" message**: hides the green text at the bottom left.
+- **Conflicts**: hotkeys shared by several mods, by the mod loader or by the game; two mods that change
+  the same part; baked mods the game still overrides; missing files; bakes lost in a mod update.
+- **Presets**: saves a look under a name.
+- **History**: undoes any save, byte for byte.
+
+You see every changed line before it is saved. After saving, press F10 in game.
+
+## Start
+
+Open `ZZZ Mod Configurator.exe`. In Settings, paste the path of the mod manager or of the `Mods` folder.
+The window needs Microsoft Edge WebView2, which is part of Windows 11. Without it the app opens in the browser.
+
+## What it writes
+
+- Inside the mods folder: only `.ini` files of mods, and only after you press Save. An original line stays in
+  the file as a comment that starts with `;zmc-`, so a mod can be reset even without the app's history.
+- Next to the app, in `data`: settings, presets, history and a copy of every file from before each save.
+  Keep this folder.
+
+The mod manager's own files are only read.
+
+## Build
+
+Needs Go 1.26.
+
+```
+go test ./...
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui" -o "dist/ZZZ Mod Configurator.exe" .
+```
+
+`rsrc_windows_amd64.syso` holds the icon and version. Rebuild it with `go-winres make --arch amd64` after a change in `winres`.
+
+To also test on copies of real mods: `ZMC_LAB=<folder with copies> go test ./internal/app -run Lab -v`.
+
+| Folder | Content |
+| --- | --- |
+| `internal/ini` | reads and edits `.ini` files without losing a byte |
+| `internal/keys` | key combinations |
+| `internal/library` | reads all mods, finds conflicts |
+| `internal/app` | preview, save, undo |
+| `internal/store` | settings, presets, history |
+| `internal/server`, `web` | the window |

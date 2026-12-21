@@ -1,0 +1,40 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build -trimpath -ldflags "-s -w -H windowsgui" -o "dist/ZZZ Mod Configurator.exe" .
+      - name: Open the window
+        shell: pwsh
+        run: |
+          $mods = "$env:RUNNER_TEMP\lab\ZZMI\Mods"
+          foreach ($m in "Anna\Coat", "Bella\Hat") {
+            New-Item -ItemType Directory -Force "$mods\$m" | Out-Null
+            Set-Content "$mods\$m\mod.ini" "[Constants]`nglobal persist `$look = 0`n`n[KeyLook]`nkey = 1`ntype = cycle`n`$look = 0,1,2"
+          }
+          $p = Start-Process "dist\ZZZ Mod Configurator.exe" -ArgumentList "-mods", "`"$mods`"", "-data", "`"$env:RUNNER_TEMP\data`"" -PassThru
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+          $i.Save("$pwd\dist\window.png")
+          $p.Refresh()
+          if ($p.HasExited) { throw "the app closed, code $($p.ExitCode)" }
+          "Window: $($p.MainWindowTitle)"
+          if ($p.MainWindowTitle -ne "ZZZ Mod Configurator") { throw "no app window" }
+          Stop-Process $p
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: app, path: dist }

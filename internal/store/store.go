@@ -1,0 +1,182 @@
+// Package store keeps the app's own data: settings, presets, what was baked, and a
+// copy of every file from before each change. It never writes into the mods folder.
+package store
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+)
+
+type Settings struct {
+	ModsDir  string `json:"modsDir"`
+	BlurNSFW bool   `json:"blurNsfw"`
+}
+
+// Preset is a saved look: values per config file.
+type Preset struct {
+	Name   string                       `json:"name"`
+	Values map[string]map[string]string `json:"values"`
+	Time   time.Time                    `json:"time"`
+}
+
+// Record is what this app last did to a mod, so it can be done again after the
+// mod is updated.
+type Record struct {
+	Baked  bool                         `json:"baked"`
+	Hidden bool                         `json:"hidden"`
+	Values map[string]map[string]string `json:"values"`
+}
+
+type Snapshot struct {
+	Key    string `json:"key"`  // config file, independent of enabled/disabled
+	Path   string `json:"path"` // relative path when it was saved
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+type Entry struct {
+	ID     string     `json:"id"`
+	Time   time.Time  `json:"time"`
+	Title  string     `json:"title"`
+	Files  []Snapshot `json:"files"`
+	Undone bool       `json:"undone"`
+}
+
+type Store struct {
+	Dir string
+	mu  sync.Mutex
+}
+
+func Open(dir string) (*Store, error) {
+	for _, d := range []string{"history", "blobs"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			return nil, err
+		}
+	}
+	return &Store{Dir: dir}, nil
+}
+
+func Hash(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func (s *Store) writeFile(path string, b []byte) error {
+	tmp := path + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	err = errors.Join(err, f.Sync(), f.Close())
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (s *Store) save(name string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return s.writeFile(filepath.Join(s.Dir, name), b)
+}
+
+func (s *Store) load(name string, v any) error {
+	b, err := os.ReadFile(filepath.Join(s.Dir, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return fmt.Errorf("%s is damaged: %w", name, err)
+	}
+	return nil
+}
+
+func (s *Store) Settings() (Settings, error) {
+	var v Settings
+	return v, s.load("settings.json", &v)
+}
+func (s *Store) SaveSettings(v Settings) error { return s.save("settings.json", v) }
+
+func (s *Store) Presets() (map[string][]Preset, error) {
+	v := map[string][]Preset{}
+	return v, s.load("presets.json", &v)
+}
+func (s *Store) SavePresets(v map[string][]Preset) error { return s.save("presets.json", v) }
+
+func (s *Store) Records() (map[string]Record, error) {
+	v := map[string]Record{}
+	return v, s.load("records.json", &v)
+}
+func (s *Store) SaveRecords(v map[string]Record) error { return s.save("records.json", v) }
+
+// Keep stores a copy of a file's content and returns its hash.
+func (s *Store) Keep(b []byte) (string, error) {
+	h := Hash(b)
+	p := filepath.Join(s.Dir, "blobs", h)
+	if old, err := os.ReadFile(p); err == nil && Hash(old) == h {
+		return h, nil
+	}
+	return h, s.writeFile(p, b)
+}
+
+func (s *Store) Blob(h string) ([]byte, error) {
+	b, err := os.ReadFile(filepath.Join(s.Dir, "blobs", filepath.Base(h)))
+	if err != nil {
+		return nil, err
+	}
+	if Hash(b) != h {
+		return nil, fmt.Errorf("the backup copy is damaged")
+	}
+	return b, nil
+}
+
+func (s *Store) SaveEntry(e *Entry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e.ID == "" {
+		e.Time = time.Now()
+		e.ID = e.Time.Format("20060102-150405.000000")
+	}
+	return s.save(filepath.Join("history", e.ID+".json"), e)
+}
+
+func (s *Store) Entry(id string) (*Entry, error) {
+	e := &Entry{}
+	if err := s.load(filepath.Join("history", filepath.Base(id)+".json"), e); err != nil {
+		return nil, err
+	}
+	if e.ID == "" {
+		return nil, fmt.Errorf("that change is not in the history")
+	}
+	return e, nil
+}
+
+func (s *Store) History() ([]*Entry, error) {
+	fs, err := filepath.Glob(filepath.Join(s.Dir, "history", "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(fs)))
+	out := []*Entry{}
+	for _, f := range fs {
+		id := filepath.Base(f)
+		if e, err := s.Entry(id[:len(id)-len(".json")]); err == nil {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}

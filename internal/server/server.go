@@ -1,0 +1,210 @@
+// Package server connects the window to the app over a private local address.
+package server
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net"
+	"net/http"
+	"strings"
+
+	"github.com/fgxdu00/zzz-mod-configurator/internal/app"
+	"github.com/fgxdu00/zzz-mod-configurator/internal/store"
+)
+
+const cookie = "zmc"
+
+type Server struct {
+	App   *app.App
+	UI    fs.FS
+	Open  func(target string) error // opens a folder or an https address
+	token string
+	host  string
+}
+
+// Listen starts the server on this computer only and returns the address to show.
+func (s *Server) Listen(addr string) (string, error) {
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	s.token, s.host = hex.EncodeToString(b), l.Addr().String()
+	go http.Serve(l, s.guard(s.routes()))
+	return "http://" + s.host + "/?t=" + s.token, nil
+}
+
+// guard keeps other programs and websites out: the window gets a secret cookie, and
+// changes also need a header that other sites cannot send.
+func (s *Server) guard(next http.Handler) http.Handler {
+	ok := func(v string) bool { return subtle.ConstantTimeCompare([]byte(v), []byte(s.token)) == 1 }
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		if r.Host != s.host {
+			http.Error(w, "wrong address", http.StatusForbidden)
+			return
+		}
+		if t := r.URL.Query().Get("t"); r.URL.Path == "/" && t != "" && ok(t) {
+			http.SetCookie(w, &http.Cookie{Name: cookie, Value: s.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		c, err := r.Cookie(cookie)
+		if err != nil || !ok(c.Value) || r.Method != http.MethodGet && r.Header.Get("X-ZMC") != "1" {
+			http.Error(w, "open the app from its icon", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func reply(w http.ResponseWriter, v any, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		code := http.StatusBadRequest
+		out := map[string]any{"error": err.Error()}
+		if errors.Is(err, app.ErrNoFolder) {
+			out["needFolder"] = true
+		}
+		if errors.Is(err, app.ErrChanged) {
+			out["changed"] = true
+		}
+		w.WriteHeader(code)
+		json.NewEncoder(w).Encode(out)
+		return
+	}
+	json.NewEncoder(w).Encode(v)
+}
+
+// post reads a JSON body into a T, runs f and replies.
+func post[T any](f func(T) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in T
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&in); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		v, err := f(in)
+		reply(w, v, err)
+	}
+}
+
+type none struct{}
+
+func (s *Server) routes() http.Handler {
+	a, mux := s.App, http.NewServeMux()
+	mux.Handle("GET /", http.FileServerFS(s.UI))
+	mux.HandleFunc("GET /api/library", func(w http.ResponseWriter, r *http.Request) {
+		lib, err := a.Library()
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		reply(w, map[string]any{"mods": lib.Mods, "dir": lib.Dir}, nil)
+	})
+	mux.HandleFunc("GET /api/mod", func(w http.ResponseWriter, r *http.Request) {
+		m := a.Mod(r.URL.Query().Get("id"))
+		if m == nil {
+			reply(w, nil, errors.New("that mod is not in the mods folder any more"))
+			return
+		}
+		presets, err := a.Store.Presets()
+		backups := map[string][]string{}
+		for _, f := range m.Files {
+			if b := app.Backups(f); len(b) > 0 {
+				backups[f.Rel] = b
+			}
+		}
+		list := presets[m.Key]
+		if list == nil {
+			list = []store.Preset{}
+		}
+		reply(w, map[string]any{"mod": m, "presets": list, "backups": backups}, err)
+	})
+	mux.HandleFunc("GET /api/image", func(w http.ResponseWriter, r *http.Request) {
+		if m := a.Mod(r.URL.Query().Get("id")); m != nil && m.ImagePath() != "" {
+			w.Header().Set("Cache-Control", "private, max-age=600")
+			http.ServeFile(w, r, m.ImagePath())
+			return
+		}
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("GET /api/conflicts", func(w http.ResponseWriter, r *http.Request) {
+		v, err := a.Conflicts()
+		reply(w, v, err)
+	})
+	mux.HandleFunc("GET /api/history", func(w http.ResponseWriter, r *http.Request) {
+		v, err := a.Store.History()
+		reply(w, v, err)
+	})
+	mux.HandleFunc("GET /api/keys", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		out := map[string]any{"free": a.FreeKeys(), "clashes": []string{}}
+		var err error
+		if q.Get("combo") != "" {
+			out["clashes"], err = a.CheckKeys(q.Get("combo"), q.Get("mod"))
+		}
+		reply(w, out, err)
+	})
+	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
+		v, err := a.Store.Settings()
+		reply(w, map[string]any{"settings": v, "dataDir": a.Store.Dir}, err)
+	})
+
+	mux.HandleFunc("POST /api/preview", post(func(in []app.ModChange) (any, error) { return a.Preview(in) }))
+	mux.HandleFunc("POST /api/apply", post(func(in []app.ModChange) (any, error) { return a.Apply(in) }))
+	mux.HandleFunc("POST /api/undo", post(func(in struct {
+		ID    string
+		Force bool
+	}) (any, error) {
+		return none{}, a.Undo(in.ID, in.Force)
+	}))
+	mux.HandleFunc("POST /api/preset", post(func(in struct {
+		Mod    string
+		Preset store.Preset
+	}) (any, error) {
+		return none{}, a.SavePreset(in.Mod, in.Preset)
+	}))
+	mux.HandleFunc("POST /api/preset/delete", post(func(in struct{ Mod, Name string }) (any, error) {
+		return none{}, a.DeletePreset(in.Mod, in.Name)
+	}))
+	mux.HandleFunc("POST /api/folder", post(func(in struct{ Dir string }) (any, error) {
+		return none{}, a.SetFolder(in.Dir)
+	}))
+	mux.HandleFunc("POST /api/blur", post(func(in struct{ On bool }) (any, error) {
+		v, err := a.Store.Settings()
+		if err != nil {
+			return nil, err
+		}
+		v.BlurNSFW = in.On
+		return none{}, a.Store.SaveSettings(v)
+	}))
+	mux.HandleFunc("POST /api/open", post(func(in struct{ Mod, What string }) (any, error) {
+		if in.What == "data" {
+			return none{}, s.Open(a.Store.Dir)
+		}
+		m := a.Mod(in.Mod)
+		if m == nil {
+			return nil, errors.New("that mod is not in the mods folder any more")
+		}
+		if in.What == "page" {
+			if !strings.HasPrefix(m.URL, "https://") {
+				return nil, errors.New("this mod has no web page")
+			}
+			return none{}, s.Open(m.URL)
+		}
+		return none{}, s.Open(m.Dir())
+	}))
+	return mux
+}

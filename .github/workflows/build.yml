@@ -34,6 +34,17 @@ jobs:
           if ($p.HasExited) { throw "the app closed, code $($p.ExitCode)" }
           "Window: $($p.MainWindowTitle)"
           if ($p.MainWindowTitle -ne "ZZZ Mod Configurator") { throw "no app window" }
+          # Error messages have the same title, so look for the mod inside the page itself.
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $win = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+          $names = @()
+          foreach ($try in 1..10) {
+            $names = @($win.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name })
+            if ($names -contains "Select Hat") { break }
+            Start-Sleep 2
+          }
+          $names | Where-Object { $_ } | Select-Object -Unique
+          if ($names -notcontains "Select Hat") { throw "the page does not show the mods" }
           Stop-Process $p
       - uses: actions/upload-artifact@v4
         if: always()

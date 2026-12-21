@@ -19,7 +19,8 @@ const shapes = {
   mods: "M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z", conflicts: "M12 4 21 19.5H3zM12 10v4.5M12 17v.2",
   history: "M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4v4h4M12 8v4.5l3 1.8", settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
   sort: "M8 5v14M4.5 15.5 8 19l3.5-3.5M16 19V5M12.5 8.5 16 5l3.5 3.5", select: "M4 6.5l1.8 1.8L9 5M4 16.5l1.8 1.8L9 15M13 7h7M13 17h7",
-  back: "M19 12H5M11 6l-6 6 6 6", check: "M5 12.5l4.5 4.5L19 7.5",
+  back: "M19 12H5M11 6l-6 6 6 6", check: "M5 12.5l4.5 4.5L19 7.5", off: "M6 6l12 12M18 6 6 18",
+  folder: "M4 18.5v-13h5l2 2.5h9v10.5z", copy: "M9 9h10v10H9zM15 9V5H5v10h4",
 };
 function icon(name) {
   const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
@@ -81,12 +82,12 @@ async function load() {
 // Follows changes made outside the app, such as mods added or switched in the mod manager.
 let syncing = false;
 async function sync() {
-  if (syncing || document.hidden || !state.version || dialog.open || pending()) return;
+  if (syncing || document.hidden || $(".context") || !state.version || dialog.open || pending()) return;
   const typing = document.activeElement?.matches("input[type=text]");
   if (typing || state.view === "settings") return;
   syncing = true;
   try {
-    if ((await api("version")).version === state.version || dialog.open || pending()) return;
+    if ((await api("version")).version === state.version || dialog.open || pending() || $(".context")) return;
     const id = state.mod?.mod.id;
     if (!id && state.view === "mods") { await load(); state.refill(); return; }
     await load();
@@ -248,14 +249,64 @@ function sortMenu(fill) {
     icon("sort"), el("span", {}, el("span", { class: "dim" }, "Sort: "), title));
   const box = el("div", { class: "menu" }, button, list);
   box.addEventListener("focusout", (e) => { if (!box.contains(e.relatedTarget)) show(false); });
-  box.addEventListener("keydown", (e) => {
-    if (list.hidden) return;
-    const all = [...list.querySelectorAll("button")], i = all.indexOf(document.activeElement);
-    if (e.key === "Escape") { e.stopPropagation(); show(false); button.focus(); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); all[(i + 1) % all.length].focus(); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); all[(i - 1 + all.length) % all.length].focus(); }
-  });
+  box.addEventListener("keydown", (e) => { if (!list.hidden) menuKeys(e, list, () => { show(false); button.focus(); }); });
   return box;
+}
+
+function menuKeys(e, list, close) {
+  const all = [...list.querySelectorAll("button")], i = all.indexOf(document.activeElement);
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+  else if (e.key === "ArrowDown") { e.preventDefault(); all[(i + 1) % all.length].focus(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); all[(i - 1 + all.length) % all.length].focus(); }
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); } catch {
+    const box = el("textarea", { value: text });
+    document.body.append(box);
+    box.select();
+    const ok = document.execCommand("copy");
+    box.remove();
+    if (!ok) throw new Error("The name could not be copied.");
+  }
+}
+
+// The right-click menu of a mod.
+let closeMenu = () => {};
+function modMenu(e, m, after) {
+  e.preventDefault();
+  closeMenu();
+  const from = e.currentTarget.querySelector(".open");
+  const item = (shape, text, run) => el("button", { role: "menuitem", onclick: () => { closeMenu(); guard(run)(); } }, icon(shape), text);
+  const list = el("div", { class: "items context", role: "menu", "aria-label": m.name, tabindex: -1 },
+    item(m.active ? "off" : "check", m.active ? "Disable" : "Enable", async () => { try { await setActive([m], !m.active); } finally { after(); } }),
+    item("folder", "Open folder", () => api("open", { mod: m.id })),
+    el("hr"),
+    item("copy", "Copy name", async () => { await copyText(m.name); toast("Name copied."); }));
+  let open = true;
+  const close = () => {
+    if (!open) return;
+    open = false; // removing the menu takes its focus away, which asks to close it again
+    list.remove();
+    main.removeEventListener("scroll", close);
+    removeEventListener("resize", close);
+    removeEventListener("blur", close);
+  };
+  closeMenu = close;
+  list.addEventListener("focusout", (f) => { if (!list.contains(f.relatedTarget)) close(); });
+  list.addEventListener("keydown", (k) => {
+    if (k.key === "Tab") { k.preventDefault(); return; }
+    menuKeys(k, list, () => { close(); from.focus(); });
+  });
+  main.addEventListener("scroll", close);
+  addEventListener("resize", close);
+  addEventListener("blur", close);
+  document.body.append(list);
+  const keyboard = !e.clientX && !e.clientY || e.button !== 2, r = from.getBoundingClientRect();
+  const x = keyboard ? r.left + 20 : e.clientX, y = keyboard ? r.top + 20 : e.clientY;
+  list.style.left = Math.max(4, Math.min(x, innerWidth - list.offsetWidth - 4)) + "px";
+  list.style.top = Math.max(4, Math.min(y, innerHeight - list.offsetHeight - 4)) + "px";
+  if (keyboard) list.querySelector("button").focus(); else list.focus();
 }
 
 function visible() {
@@ -334,7 +385,7 @@ function renderMods() {
     const picked = state.picked.has(m.id), words = el("span", { class: "words" }, el("span", { class: "name", title: m.name }, m.name),
       el("span", { class: "state" }, el("span", { class: m.lost ? "bad" : null }, m.lost ? "Lost its bake" : statusText[m.status]),
         state.sort === "added" || state.sort === "changed" ? el("span", {}, new Date(m[state.sort]).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })) : null));
-    const box = { class: "card" + (picked ? " picked" : "") + (m.active ? "" : " off") };
+    const box = { class: "card" + (picked ? " picked" : "") + (m.active ? "" : " off"), oncontextmenu: (e) => modMenu(e, m, fill) };
     if (state.selecting) {
       return el("div", box, el("button", {
         class: "open", role: "checkbox", "aria-checked": String(picked),

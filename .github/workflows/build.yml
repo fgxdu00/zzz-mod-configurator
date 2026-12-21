@@ -66,6 +66,19 @@ jobs:
           }
           Press 1; Await "Coat enabled"
           Press 2; Await "Open folder"
+          # Right-click a mod and copy its name.
+          Press 1; Await "Hat enabled"
+          $r = (Page | Where-Object { $_.Current.Name -like "Hat*Not baked*" } | Select-Object -First 1).Current.BoundingRectangle
+          [Win.Mouse]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 3)) | Out-Null
+          [Win.Mouse]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero)
+          [Win.Mouse]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
+          Await "Copy name"
+          $r = (Page | Where-Object { $_.Current.Name -eq "Copy name" } | Select-Object -First 1).Current.BoundingRectangle
+          [Win.Mouse]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) | Out-Null
+          [Win.Mouse]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
+          [Win.Mouse]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
+          Start-Sleep 2
+          if ((Get-Clipboard) -ne "Hat") { throw "copied '$(Get-Clipboard)' instead of the name" }
           Stop-Process $p
           if (Test-Path "dist\ZZZ Mod Configurator 1.3.exe") { throw "the old copy is still there" }
           if (-not (Test-Path "dist\ZZZ Mod Configurator notes.txt")) { throw "a wrong file was deleted" }

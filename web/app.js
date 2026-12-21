@@ -18,6 +18,7 @@ function el(tag, props = {}, ...kids) {
 const shapes = {
   mods: "M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z", conflicts: "M12 4 21 19.5H3zM12 10v4.5M12 17v.2",
   history: "M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4v4h4M12 8v4.5l3 1.8", settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
+  sort: "M8 5v14M4.5 15.5 8 19l3.5-3.5M16 19V5M12.5 8.5 16 5l3.5 3.5", select: "M4 6.5l1.8 1.8L9 5M4 16.5l1.8 1.8L9 15M13 7h7M13 17h7",
   back: "M19 12H5M11 6l-6 6 6 6", check: "M5 12.5l4.5 4.5L19 7.5",
 };
 function icon(name) {
@@ -43,7 +44,7 @@ async function api(path, body) {
 
 const state = {
   view: "mods", mods: [], conflicts: [], blur: false,
-  cat: "", search: "", show: "all", status: "all", selecting: false, picked: new Set(), listY: 0,
+  cat: "", search: "", show: "all", status: "all", selecting: false, picked: new Set(), listY: 0, sort: "character", reverse: false,
   mod: null, find: null, edits: {}, hide: null, presetName: "",
 };
 
@@ -67,6 +68,9 @@ async function load() {
   const [lib, set] = await Promise.all([api("library"), api("settings")]);
   state.mods = lib.mods;
   state.blur = set.settings.blurNsfw;
+  state.sort = sorts[set.settings.sort] ? set.settings.sort : "character";
+  state.reverse = Boolean(set.settings.reverse);
+  sortMods();
   state.conflicts = await api("conflicts");
   const n = state.conflicts.filter((c) => c.severity === "high").length;
   $("#badge").textContent = n;
@@ -118,6 +122,7 @@ async function go(view, cat) {
   state.mod = null;
   if (cat !== undefined) { state.cat = cat; state.listY = 0; }
   if (moved) visit();
+  sortMods();
   await render();
 }
 
@@ -186,7 +191,7 @@ function renderPane() {
     counts.set(m.category, [c[0] + (m.active ? 1 : 0), c[1] + 1]);
   }
   if (state.cat && !counts.has(state.cat)) state.cat = "";
-  $("#cats").replaceChildren(...[...counts].map(([c, [on, all]]) =>
+  $("#cats").replaceChildren(...[...counts].sort((a, b) => a[0].localeCompare(b[0])).map(([c, [on, all]]) =>
     el("button", { "aria-current": inMods && state.cat === c ? "page" : null, title: on + " of " + all + " enabled", onclick: guard(() => go("mods", c)) },
       el("span", { class: "cat" }, c), el("span", { class: "dim" }, all))));
 }
@@ -200,6 +205,50 @@ function picture(m) {
   return el("span", { class: "clip" }, m.image
     ? el("img", { class: "pic" + (state.blur && m.nsfw ? " blur" : ""), src, alt: "", loading: "lazy" })
     : el("span", { class: "pic" }));
+}
+
+const byText = (f) => (a, b) => f(a).localeCompare(f(b), undefined, { numeric: true, sensitivity: "base" });
+const byName = byText((m) => m.name), byCharacter = byText((m) => m.category), enabledFirst = (a, b) => b.active - a.active;
+// Each entry: name in the menu, order, order of equal mods, and names for both directions.
+const sorts = {
+  character: ["Character", byCharacter, (a, b) => enabledFirst(a, b) || byName(a, b), ["A to Z", "Z to A"]],
+  name: ["Name", byName, byCharacter, ["A to Z", "Z to A"]],
+  enabled: ["Enabled", enabledFirst, byName, ["Enabled first", "Disabled first"]],
+  added: ["Date added", (a, b) => b.added.localeCompare(a.added), byName, ["Newest first", "Oldest first"]],
+  changed: ["Date changed", (a, b) => b.changed.localeCompare(a.changed), byName, ["Newest first", "Oldest first"]],
+};
+function sortMods() {
+  const [, order, equal] = sorts[state.sort], way = state.reverse ? -1 : 1;
+  state.mods.sort((a, b) => way * order(a, b) || equal(a, b));
+}
+
+function sortMenu(fill) {
+  const [title, , , ways] = sorts[state.sort];
+  const set = (sort, reverse) => guard(async () => {
+    Object.assign(state, { sort, reverse });
+    sortMods();
+    main.scrollTop = 0;
+    fill();
+    $(".menu > button").focus();
+    await api("sort", { sort, reverse });
+  });
+  const item = (text, on, run) => el("button", { role: "menuitemradio", "aria-checked": String(on), onclick: run }, el("span", { class: "tick" }, on ? icon("check") : null), text);
+  const list = el("div", { class: "items", role: "menu", "aria-label": "Sort by", hidden: true },
+    Object.entries(sorts).map(([k, [text]]) => item(text, k === state.sort, set(k, false))), el("hr"),
+    ways.map((text, i) => item(text, state.reverse === Boolean(i), set(state.sort, Boolean(i)))));
+  const show = (on) => { list.hidden = !on; button.setAttribute("aria-expanded", String(on)); };
+  const button = el("button", { "aria-haspopup": "menu", "aria-expanded": "false", onclick: () => { show(list.hidden); if (!list.hidden) list.querySelector("[aria-checked=true]").focus(); } },
+    icon("sort"), el("span", {}, el("span", { class: "dim" }, "Sort: "), title));
+  const box = el("div", { class: "menu" }, button, list);
+  box.addEventListener("focusout", (e) => { if (!box.contains(e.relatedTarget)) show(false); });
+  box.addEventListener("keydown", (e) => {
+    if (list.hidden) return;
+    const all = [...list.querySelectorAll("button")], i = all.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.stopPropagation(); show(false); button.focus(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); all[(i + 1) % all.length].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); all[(i - 1 + all.length) % all.length].focus(); }
+  });
+  return box;
 }
 
 function visible() {
@@ -255,22 +304,22 @@ function renderMods() {
     type: "search", placeholder: "Search mods", "aria-label": "Search mods", value: state.search,
     oninput: (e) => { state.search = e.target.value; fill(); },
   });
-  const grid = el("div"), filters = el("div", { class: "filters" }), title = el("h2"), select = el("div");
+  const grid = el("div"), filters = el("div", { class: "filters" }), title = el("h2");
   // The search box stays in place while the rest is redrawn, or it would lose the cursor.
-  main.replaceChildren(el("div", { class: "list" }, el("div", { class: "head" }, title, el("span", { class: "grow" }), search, select), filters, grid));
+  main.replaceChildren(el("div", { class: "list" }, el("div", { class: "head" }, title, el("span", { class: "grow" }), search), filters, grid));
 
   function fill() {
     renderPane();
     const shown = visible(), ids = new Set(shown.map((m) => m.id));
     title.textContent = state.cat || "Mods";
-    select.replaceChildren(el("button", {
-      "aria-pressed": String(state.selecting),
-      onclick: () => { state.selecting = !state.selecting; state.picked.clear(); fill(); },
-    }, state.selecting ? "Done" : "Select"));
     filters.replaceChildren(
       segment([["all", "All"], ["on", "Enabled"], ["off", "Disabled"]], state.show, (v) => { state.show = v; fill(); }, "Enabled or disabled"),
       segment([["all", "Any"], ["baked", "Baked"], ["open", "Not baked"]], state.status, (v) => { state.status = v; fill(); }, "Bake status"),
-      el("span", { class: "dim" }, shown.length + (shown.length === 1 ? " mod" : " mods")));
+      el("span", { class: "dim" }, shown.length + (shown.length === 1 ? " mod" : " mods")),
+      el("div", { class: "right" }, sortMenu(fill), el("button", {
+        class: "with", "aria-pressed": String(state.selecting),
+        onclick: () => { state.selecting = !state.selecting; state.picked.clear(); fill(); },
+      }, icon("select"), state.selecting ? "Done" : "Select")));
     for (const id of state.picked) if (!ids.has(id)) state.picked.delete(id);
     const y = main.scrollTop;
     grid.replaceChildren(shown.length ? el("div", { class: "grid" }, shown.map(card)) : el("p", { class: "empty" }, "No mods match."),
@@ -280,7 +329,8 @@ function renderMods() {
 
   function card(m) {
     const picked = state.picked.has(m.id), words = el("span", { class: "words" }, el("span", { class: "name", title: m.name }, m.name),
-      el("span", { class: "state" }, m.lost ? el("span", { class: "bad" }, "Lost its bake") : statusText[m.status]));
+      el("span", { class: "state" }, el("span", { class: m.lost ? "bad" : null }, m.lost ? "Lost its bake" : statusText[m.status]),
+        state.sort === "added" || state.sort === "changed" ? el("span", {}, new Date(m[state.sort]).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })) : null));
     const box = { class: "card" + (picked ? " picked" : "") + (m.active ? "" : " off") };
     if (state.selecting) {
       return el("div", box, el("button", {

@@ -268,3 +268,16 @@ func TestSwitchModsOnAndOff(t *testing.T) {
 		t.Error("a folder with the same name was not noticed")
 	}
 }
+
+func TestDatesComeFromTheModManager(t *testing.T) {
+	l := newLab(t)
+	l.put(filepath.Join(l.root, "Mods", "Bella", "Hat", "mod.json"), `{"dateAdded":"2025-02-10","dateUpdated":"2099-01-02"}`)
+	l.option("coat")
+	m := l.Mod("Bella/Hat")
+	if a, c := m.Added.Format("2006-01-02"), m.Changed.Format("2006-01-02"); a != "2025-02-10" || c != "2099-01-02" {
+		t.Errorf("added %s, changed %s", a, c)
+	}
+	if m := l.Mod("Anna/Coat"); m.Added.IsZero() || m.Changed.IsZero() {
+		t.Error("a mod without mod.json has no dates")
+	}
+}

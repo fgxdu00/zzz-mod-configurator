@@ -200,6 +200,17 @@ func (s *Server) routes() http.Handler {
 		v.BlurNSFW = in.On
 		return none{}, a.Store.SaveSettings(v)
 	}))
+	mux.HandleFunc("POST /api/sort", post(func(in struct {
+		Sort    string
+		Reverse bool
+	}) (any, error) {
+		v, err := a.Store.Settings()
+		if err != nil {
+			return nil, err
+		}
+		v.Sort, v.Reverse = in.Sort, in.Reverse
+		return none{}, a.Store.SaveSettings(v)
+	}))
 	mux.HandleFunc("POST /api/open", post(func(in struct{ Mod, What string }) (any, error) {
 		if in.What == "data" {
 			return none{}, s.Open(a.Store.Dir)

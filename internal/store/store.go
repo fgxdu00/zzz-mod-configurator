@@ -18,6 +18,8 @@ import (
 type Settings struct {
 	ModsDir  string `json:"modsDir"`
 	BlurNSFW bool   `json:"blurNsfw"`
+	Sort     string `json:"sort,omitempty"`
+	Reverse  bool   `json:"reverse,omitempty"`
 }
 
 // Preset is a saved look: values per config file.

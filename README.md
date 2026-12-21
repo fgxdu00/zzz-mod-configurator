@@ -15,7 +15,7 @@ It never creates mods and never deletes any part of one.
 - **Presets**: saves a look under a name.
 - **History**: undoes any save, byte for byte.
 
-Press **Select** to pick several mods and change them together. The mouse's back and forward buttons work.
+Sort by character, name, enabled, date added or date changed. Press **Select** to pick several mods and change them together. The mouse's back and forward buttons work.
 
 The app follows the mods folder by itself: mods you add, remove or switch in the mod manager show up
 within a few seconds, with their pictures.

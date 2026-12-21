@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -86,6 +87,9 @@ type Mod struct {
 	Status   string  `json:"status"`       // baked, partial, open, none
 	Lost     bool    `json:"lost"`         // was baked by this app, but an update replaced the file
 	Files    []*File `json:"files"`
+
+	Added   time.Time `json:"added"`
+	Changed time.Time `json:"changed"` // the newest config, or the update date from the mod manager
 
 	dir string
 }
@@ -182,8 +186,9 @@ func (lib *Library) readMod(cat, folder string) *Mod {
 		dir:    filepath.Join(lib.Dir, cat, folder), Files: []*File{},
 	}
 	var meta struct {
-		Author, URL string
-		IsNSFW      bool
+		Author, URL            string
+		IsNSFW                 bool
+		DateAdded, DateUpdated string
 	}
 	if b, err := os.ReadFile(filepath.Join(m.dir, "mod.json")); err == nil && json.Unmarshal(b, &meta) == nil {
 		m.Author, m.NSFW = meta.Author, meta.IsNSFW
@@ -191,6 +196,7 @@ func (lib *Library) readMod(cat, folder string) *Mod {
 			m.URL = meta.URL
 		}
 	}
+	m.dates(meta.DateAdded, meta.DateUpdated)
 	if p := m.ImagePath(); p != "" {
 		m.Image = true
 		if st, err := os.Stat(p); err == nil {
@@ -204,6 +210,9 @@ func (lib *Library) readMod(cat, folder string) *Mod {
 		if e.Type().IsRegular() && strings.EqualFold(filepath.Ext(p), ".ini") && !strings.EqualFold(e.Name(), "desktop.ini") {
 			if f := readFile(m.dir, p); f != nil {
 				m.Files = append(m.Files, f)
+				if i, err := e.Info(); err == nil && i.ModTime().After(m.Changed) {
+					m.Changed = i.ModTime()
+				}
 			}
 		}
 		return nil
@@ -213,6 +222,20 @@ func (lib *Library) readMod(cat, folder string) *Mod {
 	}
 	m.Status = status(m)
 	return m
+}
+
+// dates prefers the days the mod manager wrote down, and takes the time of day from the
+// folder if it is from the same day.
+func (m *Mod) dates(added, updated string) {
+	if st, err := os.Stat(m.dir); err == nil {
+		m.Added = created(st)
+	}
+	if t, err := time.ParseInLocation(time.DateOnly, added, time.Local); err == nil && m.Added.Local().Format(time.DateOnly) != added {
+		m.Added = t
+	}
+	if t, err := time.ParseInLocation(time.DateOnly, updated, time.Local); err == nil {
+		m.Changed = t
+	}
 }
 
 func readFile(root, p string) *File {

@@ -63,7 +63,6 @@ main { overflow: auto; min-height: 0; background: var(--page); border: 1px solid
 .seg button:hover:not(:disabled) { background: #ffffff0c; color: var(--text); }
 .seg button[aria-pressed=true] { background: #4a4a4a; color: var(--text); }
 .row .seg button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
-.filters > .dim { margin-left: 4px; }
 .right { display: flex; gap: 8px; margin-left: auto; }
 .with, .menu > button { display: inline-flex; align-items: center; gap: 8px; padding-left: 9px; }
 .menu { position: relative; }

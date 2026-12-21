@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/fgxdu00/zzz-mod-configurator/internal/app"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/server"
@@ -48,6 +49,7 @@ func run(mods, data, addr string, headless bool) error {
 		return err
 	}
 	defer release()
+	removeOldCopies()
 	a := app.New(st)
 	if mods != "" {
 		if err := a.SetFolder(mods); err != nil {
@@ -68,6 +70,23 @@ func run(mods, data, addr string, headless bool) error {
 		select {}
 	}
 	return window(url, data)
+}
+
+var reCopy = regexp.MustCompile(`^` + appName + ` \d+(\.\d+)+\.exe$`)
+
+// removeOldCopies deletes copies of this app such as "ZZZ Mod Configurator 1.3.exe" next to
+// the main file. An update is saved under such a name while the app is open.
+func removeOldCopies() {
+	exe, err := os.Executable()
+	if err != nil || filepath.Base(exe) != appName+".exe" {
+		return
+	}
+	es, _ := os.ReadDir(filepath.Dir(exe))
+	for _, e := range es {
+		if e.Type().IsRegular() && reCopy.MatchString(e.Name()) {
+			os.Remove(filepath.Join(filepath.Dir(exe), e.Name())) // still open: next time
+		}
+	}
 }
 
 // dataDir is a "data" folder next to the app, or in the user's profile if that is read-only.

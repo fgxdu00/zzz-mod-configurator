@@ -44,7 +44,7 @@ async function api(path, body) {
 
 const state = {
   view: "mods", mods: [], conflicts: [], blur: false,
-  cat: "", search: "", show: "all", status: "all", selecting: false, picked: new Set(), listY: 0, sort: "character", reverse: false,
+  cat: "", search: "", selecting: false, picked: new Set(), listY: 0, sort: "character", reverse: false,
   mod: null, find: null, edits: {}, hide: null, presetName: "",
 };
 
@@ -209,11 +209,18 @@ function picture(m) {
 
 const byText = (f) => (a, b) => f(a).localeCompare(f(b), undefined, { numeric: true, sensitivity: "base" });
 const byName = byText((m) => m.name), byCharacter = byText((m) => m.category), enabledFirst = (a, b) => b.active - a.active;
+// Mods without options cannot be baked, so they stay at the end in both directions.
+const bakedRank = { baked: 0, partial: 1, open: 2 };
+function bakedFirst(a, b) {
+  if (a.status === "none" || b.status === "none") return ((a.status === "none") - (b.status === "none")) * (state.reverse ? -1 : 1);
+  return bakedRank[a.status] - bakedRank[b.status];
+}
 // Each entry: name in the menu, order, order of equal mods, and names for both directions.
 const sorts = {
   character: ["Character", byCharacter, (a, b) => enabledFirst(a, b) || byName(a, b), ["A to Z", "Z to A"]],
   name: ["Name", byName, byCharacter, ["A to Z", "Z to A"]],
   enabled: ["Enabled", enabledFirst, byName, ["Enabled first", "Disabled first"]],
+  baked: ["Baked", bakedFirst, byName, ["Baked first", "Not baked first"]],
   added: ["Date added", (a, b) => b.added.localeCompare(a.added), byName, ["Newest first", "Oldest first"]],
   changed: ["Date changed", (a, b) => b.changed.localeCompare(a.changed), byName, ["Newest first", "Oldest first"]],
 };
@@ -255,8 +262,6 @@ function visible() {
   const q = state.search.trim().toLowerCase();
   return state.mods.filter((m) =>
     (!state.cat || m.category === state.cat) &&
-    (state.show === "all" || m.active === (state.show === "on")) &&
-    (state.status === "all" || (state.status === "baked" ? m.status === "baked" : m.status === "open" || m.status === "partial")) &&
     (!q || (m.name + " " + m.category + " " + m.author).toLowerCase().includes(q)));
 }
 
@@ -313,8 +318,6 @@ function renderMods() {
     const shown = visible(), ids = new Set(shown.map((m) => m.id));
     title.textContent = state.cat || "Mods";
     filters.replaceChildren(
-      segment([["all", "All"], ["on", "Enabled"], ["off", "Disabled"]], state.show, (v) => { state.show = v; fill(); }, "Enabled or disabled"),
-      segment([["all", "Any"], ["baked", "Baked"], ["open", "Not baked"]], state.status, (v) => { state.status = v; fill(); }, "Bake status"),
       el("span", { class: "dim" }, shown.length + (shown.length === 1 ? " mod" : " mods")),
       el("div", { class: "right" }, sortMenu(fill), el("button", {
         class: "with", "aria-pressed": String(state.selecting),

@@ -10,7 +10,10 @@ It never deletes any part of a mod.
   Filter by kind (skins, UI, other), character, adult mods, and mods you do not have yet.
 - **Mod updates**: at every start the app looks at the GameBanana page of each installed mod and marks the ones with a
   newer version. **Check for updates** on the Mods page does it again. It only looks; press **Update** to install one.
-  Mods without a known page, or whose page is gone, are listed under **can't be checked**.
+  Mods that did not come from GameBanana are listed under **added by you** and are not looked up.
+- **Add mod**: takes a mod from your own files, as an archive, a folder or loose files, picked or dropped on the window.
+  Choose its name, character and picture. The files are copied; yours stay where they are. **Add newer version** on the
+  mod's page replaces it, and History brings the old one back.
 - **Parts**: many mods hold several parts, such as one per character. Switch a single part off and use another mod in its
   place. The app offers this when two mods clash, and an update keeps the part off.
 - **Remove** a mod, on its card, its page, in the right-click menu or in Browse. It leaves the mods folder; History can bring it back.

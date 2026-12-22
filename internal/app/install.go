@@ -56,6 +56,8 @@ type queue struct {
 	next  int
 	list  []*Download
 	slots chan struct{}
+
+	adding map[string]*incoming
 }
 
 func (q *queue) change(f func()) { q.mu.Lock(); defer q.mu.Unlock(); f() }
@@ -70,18 +72,28 @@ func (a *App) Downloads() []Download {
 	return out
 }
 
-func (a *App) Install(r InstallRequest) (*Download, error) {
+// checkInstall cleans the names and says what is wrong with them.
+func (a *App) checkInstall(r *InstallRequest) error {
 	r.Name, r.Category = folderName(r.Name), unpack.CleanName(strings.TrimSpace(strings.NewReplacer("/", "-", `\`, "-").Replace(r.Category)))
-	if r.Mod <= 0 || len(r.Files) == 0 || r.Name == "" || r.Category == "" {
-		return nil, errors.New("the mod needs a name and a character folder")
+	if r.Name == "" || r.Category == "" {
+		return errors.New("the mod needs a name and a character folder")
 	}
 	if len(r.Category) >= 8 && strings.EqualFold(r.Category[:8], "DISABLED") {
-		return nil, errors.New("the game skips folders whose name starts with DISABLED")
+		return errors.New("the game skips folders whose name starts with DISABLED")
 	}
-	if set, err := a.Store.Settings(); err != nil {
+	set, err := a.Store.Settings()
+	if err == nil && set.ModsDir == "" {
+		return ErrNoFolder
+	}
+	return err
+}
+
+func (a *App) Install(r InstallRequest) (*Download, error) {
+	if r.Mod <= 0 || len(r.Files) == 0 {
+		return nil, errors.New("there is nothing to install")
+	}
+	if err := a.checkInstall(&r); err != nil {
 		return nil, err
-	} else if set.ModsDir == "" {
-		return nil, ErrNoFolder
 	}
 	q := &a.queue
 	q.mu.Lock()
@@ -99,7 +111,7 @@ func (a *App) Install(r InstallRequest) (*Download, error) {
 	ctx, stop := context.WithCancel(context.Background())
 	d := &Download{ID: q.next, Mod: r.Mod, Name: r.Name, Category: r.Category, State: "waiting", On: r.On, Update: r.Replace != "", want: r, stop: stop}
 	q.list = append(q.list, d)
-	go a.run(ctx, d)
+	go a.run(ctx, d, func(set func(func())) error { return a.install(ctx, d, set) })
 	out := *d
 	return &out, nil
 }
@@ -131,7 +143,8 @@ func (a *App) Retry(id int) (*Download, error) {
 	return a.Install(*r)
 }
 
-func (a *App) run(ctx context.Context, d *Download) {
+// run waits for its turn and then does the work.
+func (a *App) run(ctx context.Context, d *Download, work func(set func(func())) error) {
 	defer d.stop()
 	set := func(f func()) { a.queue.change(f) }
 	select {
@@ -140,7 +153,7 @@ func (a *App) run(ctx context.Context, d *Download) {
 	case <-ctx.Done():
 		return
 	}
-	err := a.install(ctx, d, set)
+	err := work(set)
 	set(func() {
 		if d.State = "done"; err != nil {
 			d.State, d.Error = "failed", err.Error()
@@ -197,7 +210,16 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 		return err
 	}
 	set(func() { d.LeftOut = res.LeftOut })
-	return a.place(ctx, d, mod, tmp, set)
+	return a.place(ctx, d, tmp, func(old *library.Mod) error {
+		oldDir := ""
+		if old != nil {
+			oldDir = old.Dir()
+		}
+		if old == nil || !keepPictures(oldDir, tmp) {
+			a.pictures(ctx, tmp, mod.Pictures)
+		}
+		return writeMeta(tmp, oldDir, mod, time.Now())
+	}, set)
 }
 
 func remove(list []unpack.Archive) {
@@ -206,8 +228,9 @@ func remove(list []unpack.Archive) {
 	}
 }
 
-// place adds what the mod manager needs to the unpacked mod and moves it into the mods folder.
-func (a *App) place(ctx context.Context, d *Download, mod *gamebanana.Mod, tmp string, set func(func())) error {
+// place moves the unpacked mod into the mods folder. finish adds what the mod manager needs, such
+// as pictures; it gets the mod that is replaced, if any.
+func (a *App) place(ctx context.Context, d *Download, tmp string, finish func(old *library.Mod) error, set func(func())) error {
 	r := d.want
 	var old *library.Mod
 	if r.Replace != "" {
@@ -223,14 +246,7 @@ func (a *App) place(ctx context.Context, d *Download, mod *gamebanana.Mod, tmp s
 			return err
 		}
 	}
-	if old == nil || !keepPictures(old.Dir(), tmp) {
-		a.pictures(ctx, tmp, mod.Pictures)
-	}
-	oldDir := ""
-	if old != nil {
-		oldDir = old.Dir()
-	}
-	if err := writeMeta(tmp, oldDir, mod, time.Now()); err != nil {
+	if err := finish(old); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {

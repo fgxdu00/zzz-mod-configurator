@@ -1,7 +1,8 @@
 import { applySettings, closePage, findFor, openPage, paneItems, place as browsePlace, refreshBadges, renderBrowse, restore, size, watch } from "./browse.js";
 import { loaderSettings, refreshLoader, startPlay } from "./play.js";
 import { view } from "./viewer.js";
-import { checkAtStart, checkButton, followMods, hasUpdate, newsButtons, update, updateButton, updateTag, versionNote } from "./updates.js";
+import { addMod } from "./add.js";
+import { checkAtStart, checkButton, followMods, hasUpdate, isOwn, newsButtons, wanted, update, updateButton, updateTag, versionNote } from "./updates.js";
 import { $, main, dialog, el, icon, api, mentioned } from "./ui.js";
 
 const toastBox = $("#toast");
@@ -332,7 +333,7 @@ function modMenu(e, m, after) {
 function visible() {
   const q = state.search.trim().toLowerCase();
   return state.mods.filter((m) =>
-    (!state.cat || m.category === state.cat) && (!state.onlyNew || hasUpdate(m)) &&
+    (!state.cat || m.category === state.cat) && wanted(m) &&
     (!q || (m.name + " " + m.category + " " + m.author).toLowerCase().includes(q)));
 }
 
@@ -445,7 +446,7 @@ function renderMods() {
   });
   const grid = el("div"), filters = el("div", { class: "filters" }), title = el("h2");
   // The search box stays in place while the rest is redrawn, or it would lose the cursor.
-  main.replaceChildren(el("div", { class: "list" }, el("div", { class: "head" }, title, el("span", { class: "grow" }), search), filters, grid));
+  main.replaceChildren(el("div", { class: "list" }, el("div", { class: "head" }, title, el("span", { class: "grow" }), search, el("button", { class: "with main", id: "add", onclick: guard(() => addMod()) }, icon("plus"), "Add mod")), filters, grid));
 
   function fill() {
     renderPane();
@@ -613,6 +614,7 @@ function renderMod() {
         const id = /^https:\/\/gamebanana\.com\/mods\/(\d+)/.exec(m.url)?.[1];
         if (!id) await api("open", { mod: m.id, what: "page" }); else if (await leave()) await openPage(Number(id));
       }) }, "Open mod page") : null,
+      isOwn(m) ? el("button", { title: "Replace it with a newer version from your own files", onclick: guard(async () => { if (await leave()) await addMod(m); }) }, "Add newer version") : null,
       el("button", { class: "remove", title: "Take this mod out of the mods folder. History can bring it back.", onclick: guard(async () => {
         if (!(await leave())) return;
         state.edits = {};

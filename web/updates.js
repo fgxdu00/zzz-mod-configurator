@@ -1,7 +1,7 @@
 // Finds out which installed mods have a newer version on GameBanana. It only looks: installing
 // one is always the user's click.
-import { $, api, dialog, el, icon } from "./ui.js";
-import { go, guard, leave, load, openMod, renderPane, show, state, toast } from "./app.js";
+import { $, api, el, icon } from "./ui.js";
+import { go, guard, leave, load, renderPane, state, toast } from "./app.js";
 import { startInstall } from "./browse.js";
 
 const known = new Map(); // what the site said about each page, or null if the page is gone
@@ -15,9 +15,11 @@ export const isOld = (m, c) => (m.posted ? c.updated > m.posted : Boolean(m.upda
 const pageOf = (m) => known.get(modID(m.url));
 export const hasUpdate = (m) => { const c = pageOf(m); return Boolean(c) && isOld(m, c); };
 export const updates = () => state.mods.filter(hasUpdate);
-// Why a mod cannot be checked, or nothing if it can.
-const why = (m) => (!modID(m.url) ? "none" : known.get(modID(m.url)) === null ? "gone" : "");
-const unchecked = () => state.mods.filter(why);
+// Mods without a page were added by hand, so there is nothing to look for.
+export const isOwn = (m) => !modID(m.url);
+const isGone = (m) => !isOwn(m) && known.get(modID(m.url)) === null;
+const only = { news: hasUpdate, own: isOwn, gone: isGone }; // what the buttons above the mods narrow the list down to
+export const wanted = (m) => !only[state.only] || only[state.only](m);
 
 const ids = () => [...new Set(state.mods.map((m) => modID(m.url)).filter(Boolean))];
 export function learn(cards, asked = ids()) {
@@ -52,7 +54,7 @@ async function check() {
 }
 
 const count = (n) => n + (n === 1 ? " mod has an update." : " mods have an update.");
-const showThem = () => ({ label: "Show", run: guard(async () => { if (!(await leave())) return; state.onlyNew = true; state.search = ""; await go("mods", ""); }) });
+const showThem = () => ({ label: "Show", run: guard(async () => { if (!(await leave())) return; state.only = "news"; state.search = ""; await go("mods", ""); }) });
 
 // At every start. Without internet it tries a few more times and says nothing.
 export async function checkAtStart() {
@@ -68,9 +70,9 @@ export async function checkNow() {
   if (busy) return;
   await load();
   await check();
-  const n = updates().length, left = unchecked().length, all = state.mods.length - left;
-  toast((n ? count(n) : all ? "No updates. " + (all === 1 ? "The mod is" : "All " + all + " mods are") + " up to date." : "None of the mods can be checked.") +
-    (left && all ? " " + left + " can\u2019t be checked." : ""), n ? showThem() : null);
+  const n = updates().length, gone = state.mods.filter(isGone).length, all = state.mods.filter((m) => !isOwn(m)).length - gone;
+  toast((n ? count(n) : all ? "No updates. " + (all === 1 ? "The mod" : "All " + all + " mods") + " from GameBanana " + (all === 1 ? "is" : "are") + " up to date." : "None of your mods has a GameBanana page to check.") +
+    (gone && all ? " The page of " + gone + (gone === 1 ? " mod" : " mods") + " is gone." : ""), n ? showThem() : null);
 }
 
 /* ---------- what is shown ---------- */
@@ -81,24 +83,14 @@ export const checkButton = () => el("button", {
 }, icon("refresh"), busy ? "Checking\u2026" : "Check for updates");
 
 export function newsButtons(fill) {
-  const n = updates().length, left = at ? unchecked().length : 0;
-  if (!n) state.onlyNew = false;
-  return [
-    n ? el("button", { class: "news", "aria-pressed": String(Boolean(state.onlyNew)), title: state.onlyNew ? "Show all mods" : "Show only mods with an update",
-      onclick: () => { state.onlyNew = !state.onlyNew; fill(); } }, n + (n === 1 ? " update" : " updates")) : "",
-    left ? el("button", { class: "quiet", onclick: showUnchecked }, left + " can\u2019t be checked") : ""];
-}
-
-function showUnchecked() {
-  const part = (kind, title, text) => {
-    const mods = unchecked().filter((m) => why(m) === kind);
-    return mods.length ? el("section", { class: "left-out" }, el("h3", {}, title), el("p", { class: "dim" }, text),
-      mods.map((m) => el("button", { class: "quiet", onclick: () => { dialog.close(); guard(() => openMod(m.id))(); } }, m.category + " / " + m.name))) : null;
+  const button = (kind, text, title) => {
+    const n = state.mods.filter(only[kind]).length, on = state.only === kind;
+    if (!n && on) state.only = "";
+    return n ? el("button", { class: "only-" + kind, "aria-pressed": String(on), title: on ? "Show all mods" : title, onclick: () => { state.only = on ? "" : kind; fill(); } }, text(n)) : "";
   };
-  show(true, "Mods that can\u2019t be checked", el("div", {},
-    part("none", "No GameBanana page known", "Nothing in these mods says which page they come from. They work as before."),
-    part("gone", "Page is gone", "The author or GameBanana took the page down.")),
-  (close) => [el("button", { class: "main", autofocus: true, onclick: () => close() }, "Close")], () => {});
+  return [button("news", (n) => n + (n === 1 ? " update" : " updates"), "Show only mods with an update"),
+    button("own", (n) => n + " added by you", "Show only mods that did not come from GameBanana"),
+    button("gone", (n) => n + (n === 1 ? " page is gone" : " pages are gone"), "Show only mods whose GameBanana page is gone, so they can\u2019t be checked")];
 }
 
 export const updateTag = (m) => (hasUpdate(m) ? el("span", { class: "tagged update" }, "Update available") : null);
@@ -116,8 +108,8 @@ export function versionNote(m) {
     box.className = "note";
     box.append(el("span", {}, "The author posted a new version on " + new Date(pageOf(m).updated * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) + "."),
       el("button", { onclick: guard(async () => { if (await leave()) await update(m); }) }, "Update"));
-  } else if (at && why(m)) {
-    box.append(el("p", { class: "dim" }, why(m) === "gone" ? "The GameBanana page of this mod is gone, so it can\u2019t be checked for updates." : "This mod has no GameBanana page saved, so it can\u2019t be checked for updates."));
+  } else if (isGone(m)) {
+    box.append(el("p", { class: "dim" }, "The GameBanana page of this mod is gone, so it can\u2019t be checked for updates."));
   }
   return box;
 }

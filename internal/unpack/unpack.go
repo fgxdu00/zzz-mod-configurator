@@ -92,6 +92,20 @@ func Mod(ctx context.Context, list []Archive, dir string, progress func(int64)) 
 			return j.result, err
 		}
 	}
+	return j.check(dir)
+}
+
+// Folder does the same for files that are in dir already: it unpacks the archives there if
+// there is no mod yet.
+func Folder(ctx context.Context, dir string, progress func(int64)) (Result, error) {
+	j := &job{ctx: ctx, done: progress}
+	if err := j.inner(dir, depth); err != nil {
+		return j.result, err
+	}
+	return j.check(dir)
+}
+
+func (j *job) check(dir string) (Result, error) {
 	if has(dir, func(n string) bool { return strings.EqualFold(n, "d3dx.ini") }) {
 		return j.result, ErrLoader
 	}
@@ -102,12 +116,25 @@ func Mod(ctx context.Context, list []Archive, dir string, progress func(int64)) 
 	return j.result, nil
 }
 
+// Wanted cleans the path of a file for a mod. It is empty for a file nobody needs, and ok is
+// false for a program or script.
+func Wanted(path string) (name string, ok bool) {
+	if name = Clean(path); name == "" || junk(name) || !filepath.IsLocal(filepath.FromSlash(name)) {
+		return "", false
+	}
+	return name, !risky(name)
+}
+
 // one unpacks an archive, and the archives in it if there is no mod yet.
 func (j *job) one(archive, dir string) error {
 	if err := j.archive(archive, dir); err != nil {
 		return err
 	}
-	for range depth - 1 {
+	return j.inner(dir, depth-1)
+}
+
+func (j *job) inner(dir string, depth int) error {
+	for range depth {
 		if has(dir, isINI) {
 			break
 		}

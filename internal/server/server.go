@@ -381,6 +381,20 @@ func (s *Server) browse(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/remove", post(func(in struct{ Mod string }) (any, error) { return a.Remove(in.Mod) }))
 	mux.HandleFunc("POST /api/install", post(func(in app.InstallRequest) (any, error) { return a.Install(in) }))
+	mux.HandleFunc("POST /api/add/start", post(func(none) (any, error) {
+		id, err := a.AddStart()
+		return map[string]string{"id": id}, err
+	}))
+	mux.HandleFunc("POST /api/add/file", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("path") == "" && !q.Has("picture") {
+			reply(w, nil, errors.New("the file has no name"))
+			return
+		}
+		reply(w, none{}, a.AddFile(q.Get("id"), q.Get("path"), r.Body))
+	})
+	mux.HandleFunc("POST /api/add/finish", post(func(in app.AddRequest) (any, error) { return a.AddFinish(in) }))
+	mux.HandleFunc("POST /api/add/cancel", post(func(in struct{ ID string }) (any, error) { a.AddCancel(in.ID); return none{}, nil }))
 	mux.HandleFunc("POST /api/downloads/drop", post(func(in struct{ ID int }) (any, error) {
 		a.Drop(in.ID)
 		return none{}, nil

@@ -483,6 +483,14 @@ function comments(m) {
 
 /* ---------- installing ---------- */
 
+// Folders for characters: the ones there are, and those the site knows.
+const allFolders = (first) => [...new Map([...first, ...all(b.cats || []).filter((c) => !c.kids.length && !c.name.includes("/")).map((c) => c.name), "UI", "Other Misc"].map((c) => [c.toLowerCase(), c])).values()];
+export async function folderNames() {
+  if (!b.cats) await Promise.race([api("gb/categories").then((c) => { b.cats = c; }).catch(() => {}), new Promise((r) => setTimeout(r, 2500))]);
+  return allFolders([...new Set(state.mods.map((m) => m.category))]).sort((x, y) => x.localeCompare(y));
+}
+export const enableNew = () => b.enableNew;
+
 export async function startInstall(id, fileID, known, which) {
   const m = b.mod?.id === id && b.mod.data || await details(id, known);
   const files = m.files.filter((f) => !f.unsafe && (!f.old || f.id === fileID)), mine = installed(id);
@@ -498,7 +506,7 @@ export async function startInstall(id, fileID, known, which) {
   let replace = old?.id || "", named = false;
   const folders = [...new Set(state.mods.map((x) => x.category))];
   const match = folders.find((c) => c.toLowerCase() === m.category.toLowerCase()) || folders.find((c) => c.toLowerCase() === m.folder.toLowerCase()) || m.folder || "Other Misc";
-  const names = [...new Map([match, ...folders, ...all(b.cats || []).filter((c) => !c.kids.length && !c.name.includes("/")).map((c) => c.name), "Other Misc"].map((c) => [c.toLowerCase(), c])).values()];
+  const names = allFolders([match, ...folders]);
   const suggest = () => (files.length > 1 && mine.length ? m.name + " - " + ([...pick][0] || first).name.replace(/\.[^.]*$/, "") : m.name);
   const title = el("input", { type: "text", value: suggest(), maxlength: 120, oninput: () => { named = true; } });
   const folder = el("select", {}, names.sort((x, y) => (y === match) - (x === match) || x.localeCompare(y)).map((c) => el("option", { value: c }, c)));
@@ -557,7 +565,7 @@ export async function watch() {
       for (const d of done) {
         api("downloads/drop", { id: d.id }).catch(() => {});
         if (d.on && checkParts(d.key, d.name + (d.update ? " is updated." : " is installed."))) continue;
-        toast(d.name + (d.update ? " is updated" : " is installed") + (d.on ? ". Press F10 in game." : d.update ? "." : " and disabled.") + (d.leftOut ? " Left out " + d.leftOut.length + (d.leftOut.length === 1 ? " program." : " programs.") : ""),
+        toast(d.name + (d.update ? " is updated" : d.mod < 0 ? " is added" : " is installed") + (d.on ? ". Press F10 in game." : d.update ? "." : " and disabled.") + (d.leftOut ? " Left out " + d.leftOut.length + (d.leftOut.length === 1 ? " program." : " programs.") : ""),
           { label: "Show", run: guard(() => showInstalled(d.key)) });
       }
       const open = ds.filter((d) => d.state !== "done");
@@ -580,7 +588,7 @@ function draw(ds) {
       const fresh = el("div", { class: "dl", "data-id": id, "data-state": d.state },
         el("div", { class: "line" }, el("span", { class: "cat", title: d.name }, d.name), el("button", { "aria-label": (d.state === "failed" ? "Close " : "Cancel ") + d.name, title: d.state === "failed" ? "Close" : "Cancel", onclick: drop }, icon("off"))),
         d.state === "failed" ? null : el("progress", { max: 1, "aria-label": d.name }), el("div", { class: "dim info" }),
-        d.state === "failed" ? el("div", { class: "line" }, el("button", { class: "again", onclick: guard(async () => { await api("downloads/retry", { id: d.id }); watch(); }) }, "Try again"), el("button", { class: "again", onclick: drop }, "Dismiss")) : null);
+        d.state === "failed" ? el("div", { class: "line" }, d.mod < 0 ? null : el("button", { class: "again", onclick: guard(async () => { await api("downloads/retry", { id: d.id }); watch(); }) }, "Try again"), el("button", { class: "again", onclick: drop }, "Dismiss")) : null);
       if (d.state === "failed") {
         let timer;
         const wait = () => { clearTimeout(timer); timer = setTimeout(() => { if (!fresh.isConnected) return; if (document.hasFocus()) drop(); else wait(); }, failedFor); };

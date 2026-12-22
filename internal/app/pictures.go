@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -30,33 +31,41 @@ func (a *App) pictures(ctx context.Context, dir string, list []gamebanana.Pictur
 		if err != nil {
 			continue
 		}
-		conf, kind, err := image.DecodeConfig(bytes.NewReader(b))
-		if err != nil || conf.Width*conf.Height > 100e6 {
-			continue
+		if savePicture(dir, n, b) == nil {
+			n++
 		}
-		img, _, err := image.Decode(bytes.NewReader(b))
-		if err != nil {
-			continue
-		}
-		if kind != "jpeg" {
-			if b, err = encode(img, img.Bounds(), img.Bounds().Dx(), img.Bounds().Dy()); err != nil {
-				continue
-			}
-		}
-		name := "preview.jpg"
-		if n > 0 {
-			name = fmt.Sprintf("preview-%02d.jpg", n)
-		}
-		if os.WriteFile(filepath.Join(dir, name), b, 0o644) != nil {
-			return
-		}
-		if n == 0 {
-			if b, err := encode(img, crop(img.Bounds(), 600, 722), 600, 722); err == nil {
-				os.WriteFile(filepath.Join(dir, "minitile.jpg"), b, 0o644)
-			}
-		}
-		n++
 	}
+}
+
+// savePicture saves picture n of a mod. The first one also gets a small version for the card.
+func savePicture(dir string, n int, b []byte) error {
+	conf, kind, err := image.DecodeConfig(bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	if conf.Width*conf.Height > 100e6 {
+		return errors.New("it is too large")
+	}
+	img, _, err := image.Decode(bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	if kind != "jpeg" {
+		if b, err = encode(img, img.Bounds(), img.Bounds().Dx(), img.Bounds().Dy()); err != nil {
+			return err
+		}
+	}
+	name := "preview.jpg"
+	if n > 0 {
+		name = fmt.Sprintf("preview-%02d.jpg", n)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil || n > 0 {
+		return err
+	}
+	if b, err = encode(img, crop(img.Bounds(), 600, 722), 600, 722); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "minitile.jpg"), b, 0o644)
 }
 
 // crop is the largest part with the shape w:h, centered.

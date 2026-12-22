@@ -489,6 +489,9 @@ func (m *Mod) ImagePath() string {
 	return ""
 }
 
+// HasImage tells whether a mod in this folder would show a picture.
+func HasImage(dir string) bool { return (&Mod{dir: dir}).ImagePath() != "" }
+
 func (m *Mod) Dir() string { return m.dir }
 
 // Folder is the name of the mod's folder when it is switched on.

@@ -1,0 +1,489 @@
+// Finds mods on GameBanana and installs them.
+import { $, main, dialog, el, icon, api } from "./ui.js";
+import { state, toast, guard, show, visit, load, openMod, render, renderPane, dropMenu, sinceText } from "./app.js";
+
+const sortNames = {
+  updated: "Recently updated", new: "Newest", downloads: "Most downloaded", likes: "Most liked", views: "Most viewed",
+};
+const b = {
+  cats: null, cat: 0, member: null, mine: false, search: "", sort: "updated", hideAdult: false, enableNew: false,
+  mod: null, picture: 0, updates: 0,
+};
+const lists = new Map(); // the last few lists with their cards, so going back is instant
+let list = null, timer;
+
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const plural = (n, word) => compact.format(n) + " " + word + (n === 1 ? "" : "s");
+const size = (n) => (n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
+const day = (t) => { const d = new Date(t * 1000), p = (n) => String(n).padStart(2, "0"); return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()); };
+const modID = (url) => Number(/^https:\/\/gamebanana\.com\/mods\/(\d+)\/?(?:[?#].*)?$/.exec(url || "")?.[1] || 0);
+const web = (url) => guard(() => api("web", { url }));
+
+export function applySettings(s) {
+  b.sort = sortNames[s.browseSort] ? s.browseSort : "updated";
+  b.hideAdult = Boolean(s.hideAdult);
+  b.enableNew = Boolean(s.enableNew);
+}
+export const place = () => ({ id: b.mod?.id || 0, cat: b.cat, member: b.member, mine: b.mine });
+
+/* ---------- which mods are installed ---------- */
+
+const installed = (id) => state.mods.filter((m) => modID(m.url) === id);
+const isOld = (m, c) => Boolean(m.updated) && day(c.updated) > m.updated;
+function standing(c) {
+  const mine = installed(c.id);
+  return !mine.length ? "" : mine.some((m) => isOld(m, c)) ? "update" : "installed";
+}
+
+/* ---------- lists ---------- */
+
+const key = () => JSON.stringify([b.cat, b.member?.id, b.mine, b.mine ? "" : b.search.trim(), b.sort, b.hideAdult]);
+
+function openList(fresh) {
+  const k = key();
+  list = fresh ? null : lists.get(k);
+  if (fresh) lists.clear();
+  if (list) { lists.delete(k); lists.set(k, list); return; }
+  const grid = el("div", { class: "grid wide" }), end = el("div", { class: "end" });
+  list = { key: k, grid, end, node: el("div", {}, grid, end), y: 0, page: 0, more: true, busy: false, ids: new Set(), cards: [], total: 0 };
+  lists.set(k, list);
+  if (lists.size > 8) lists.delete(lists.keys().next().value);
+  more(list, fresh);
+}
+
+const watcher = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting) && list && !list.failed) more(list); }, { root: main, rootMargin: "1800px" });
+
+async function more(l, fresh) {
+  if (l.busy || !l.more) return;
+  l.busy = true;
+  l.failed = false;
+  l.end.replaceChildren(...(l.page ? [] : [el("div", { class: "grid wide" }, Array.from({ length: 12 }, () => el("div", { class: "card ghost" }, el("span", { class: "pic" }))))]));
+  try {
+    let page;
+    if (b.mine && l.key === key()) {
+      const mods = await api("gb/installed");
+      const rank = { update: 0, installed: 1, "": 2 };
+      mods.sort((x, y) => rank[standing(x)] - rank[standing(y)] || y.updated - x.updated);
+      b.updates = mods.filter((c) => standing(c) === "update").length;
+      page = { mods, total: mods.length, more: false };
+      renderPane();
+    } else {
+      const [cat, member, , q, sort] = JSON.parse(l.key);
+      const p = new URLSearchParams({ page: l.page + 1, sort });
+      if (cat) p.set("cat", cat);
+      if (member) p.set("member", member);
+      if (q) p.set("q", q);
+      if (fresh) p.set("fresh", 1);
+      page = await api("gb/list?" + p);
+    }
+    l.page++;
+    l.more = page.more;
+    l.total = page.total;
+    // New mods push others to the next page, so the same mod can come twice.
+    const cards = page.mods.filter((c) => !l.ids.has(c.id) && !(b.hideAdult && c.adult && !b.mine));
+    for (const c of cards) l.ids.add(c.id);
+    l.cards.push(...cards);
+    l.grid.append(...cards.map(card));
+    l.end.replaceChildren(l.more ? "" : el("p", { class: "empty" }, l.cards.length ? "" : b.mine
+      ? "None of your mods has a GameBanana page saved with it. Mods you install here will show up." : "No mods match."));
+  } catch (e) {
+    l.failed = true;
+    l.end.replaceChildren(problem(e, () => more(l)));
+  } finally {
+    l.busy = false;
+    if (list === l) { count(); watcher.unobserve(l.end); if (l.more) watcher.observe(l.end); }
+  }
+}
+
+const problem = (e, again) => el("div", { class: "empty" }, el("p", {}, e.message), el("button", { onclick: again }, "Try again"));
+
+function image(src, adult, extra = "") {
+  return el("img", {
+    class: "pic" + (adult && state.blur ? " blur" : "") + extra, src, alt: "", loading: "lazy", decoding: "async",
+    onload: (e) => e.target.classList.add("in"), onerror: (e) => e.target.classList.add("none"),
+  });
+}
+
+function badge(c) {
+  const s = standing(c);
+  return s ? el("span", { class: "tagged " + s }, s === "update" ? "Update available" : "Installed") : null;
+}
+
+function card(c) {
+  let ahead;
+  const s = standing(c);
+  return el("div", {
+    class: "card gb", "data-id": c.id,
+    onpointerenter: () => { ahead = setTimeout(() => api("gb/mod?id=" + c.id).catch(() => {}), 160); }, // ready before the click
+    onpointerleave: () => clearTimeout(ahead),
+  },
+    el("button", { class: "open", onclick: guard(() => openPage(c.id, c)) },
+      el("span", { class: "clip" }, c.image ? image(c.image, c.adult) : el("span", { class: "pic" }), badge(c)),
+      el("span", { class: "words" }, el("span", { class: "name", title: c.name }, c.name),
+        el("span", { class: "state" }, el("span", { class: "cut" }, c.author), el("span", {}, sinceText(b.sort === "new" ? c.added : c.updated))))),
+    el("div", { class: "foot" },
+      el("span", { class: "dim", title: c.likes + " likes" }, icon("like"), compact.format(c.likes)),
+      c.downloads ? el("span", { class: "dim", title: c.downloads + " downloads" }, icon("download"), compact.format(c.downloads))
+        : el("span", { class: "dim", title: c.views + " views" }, icon("eye"), compact.format(c.views)),
+      el("button", { "aria-label": (s === "update" ? "Update " : "Install ") + c.name, onclick: guard(() => startInstall(c.id, 0, c)) }, s === "update" ? "Update" : s ? "Install again" : "Install")));
+}
+
+// Installing changes only the badges, so the cards stay where they are.
+export function refreshBadges() {
+  for (const l of lists.values()) {
+    l.cards.forEach((c, i) => {
+      const old = l.grid.children[i], s = standing(c);
+      if (old && old.dataset.s !== s && (old.dataset.s || s)) { const n = card(c); n.dataset.s = s; old.replaceWith(n); }
+    });
+  }
+  if (b.mod && state.view === "browse") aside();
+}
+
+function count() {
+  const n = $("#count");
+  if (!n || !list) return;
+  n.textContent = !list.page ? "" : b.hideAdult && !b.mine ? list.cards.length + " shown" : list.total ? new Intl.NumberFormat("en").format(list.total) + (list.total === 1 ? " mod" : " mods") : "";
+}
+
+/* ---------- the page with the list ---------- */
+
+export async function renderBrowse() {
+  if (b.mod) { renderPage(); return; }
+  const search = el("input", {
+    type: "search", placeholder: "Search GameBanana", "aria-label": "Search GameBanana", value: b.search, spellcheck: "false",
+    oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => find(e.target.value), 350); },
+    onkeydown: (e) => { if (e.key === "Enter") { clearTimeout(timer); find(e.target.value); } },
+  });
+  const find = guard(async (text) => {
+    const id = modID(text.trim());
+    if (id) { search.value = b.search; await openPage(id); return; }
+    if (text.trim() === b.search.trim() && !b.mine) return;
+    b.search = text;
+    b.mine = false;
+    renderPane();
+    fill(true);
+  });
+  const title = el("h2"), filters = el("div", { class: "filters" }), body = el("div");
+  main.replaceChildren(el("div", { class: "list" }, el("div", { class: "head" }, title, el("span", { class: "grow" }), search), filters, body));
+
+  function fill(top, fresh) {
+    if (list && body.contains(list.node)) list.y = main.scrollTop;
+    openList(fresh);
+    title.textContent = b.mine ? "Installed from GameBanana" : b.member ? "Mods by " + b.member.name : name(b.cat) || "Browse mods";
+    filters.replaceChildren(
+      el("span", { class: "dim", id: "count" }),
+      b.member ? el("button", { class: "quiet", onclick: guard(() => goBrowse({ cat: 0 })) }, "Show all authors") : "",
+      el("div", { class: "right" },
+        b.mine ? null : el("label", { class: "check" }, el("input", {
+          type: "checkbox", checked: b.hideAdult,
+          onchange: guard(async (e) => { b.hideAdult = e.target.checked; fill(true); await api("browse", { hideAdult: b.hideAdult }); }),
+        }), "Hide adult mods"),
+        el("button", { class: "with", title: "Look for new mods now", onclick: () => fill(true, true) }, icon("refresh"), "Refresh"),
+        b.mine ? null : dropMenu("sort", "Sort: ", sortNames[b.sort], [Object.entries(sortNames).map(([k, text]) => [text, k === b.sort, guard(async () => {
+          b.sort = k; fill(true); $(".menu > button").focus(); await api("browse", { sort: k });
+        })])])));
+    body.replaceChildren(list.node);
+    count();
+    watcher.disconnect();
+    if (list.more) watcher.observe(list.end);
+    main.scrollTop = top ? 0 : list.y;
+  }
+  fill();
+}
+
+main.addEventListener("scroll", () => { if (state.view === "browse" && !b.mod && list && main.contains(list.node)) list.y = main.scrollTop; }, { passive: true });
+
+/* ---------- categories in the left pane ---------- */
+
+const all = (cs) => cs.flatMap((c) => [c, ...all(c.kids)]);
+const name = (id) => (id && b.cats && all(b.cats).find((c) => c.id === id)?.name) || "";
+
+export function paneItems() {
+  if (!b.cats) { loadCats(); }
+  const item = (text, on, run, shape, n) => el("button", { "aria-current": on && !b.mod ? "page" : null, onclick: guard(run) }, shape, el("span", { class: "cat" }, text), n ? el("span", { class: "dim" }, n) : null);
+  const pic = (c) => (c.icon ? el("img", { class: "face", src: c.icon, alt: "", loading: "lazy", onerror: (e) => { e.target.style.visibility = "hidden"; } }) : el("span", { class: "face" }));
+  const one = (c) => item(c.name, !b.mine && !b.member && b.cat === c.id, () => goBrowse({ cat: c.id }), pic(c), c.count ? compact.format(c.count) : null);
+  const cats = b.cats || [];
+  return [
+    item("All mods", !b.mine && !b.member && !b.cat, () => goBrowse({ cat: 0 }), icon("mods")),
+    item("Installed", b.mine, () => goBrowse({ mine: true }), icon("check"), b.updates ? plural(b.updates, "update") : null),
+    ...cats.map((c) => (c.kids.length
+      ? el("details", { class: "tree", open: closed.has(c.id) ? null : true, ontoggle: (e) => { if (e.target.open) closed.delete(c.id); else closed.add(c.id); } },
+        el("summary", {}, c.name), one({ ...c, name: "All of " + c.name, icon: "" }), all(c.kids).sort((x, y) => x.name.localeCompare(y.name)).map(one))
+      : one(c))),
+  ];
+}
+const closed = new Set();
+let asking = false;
+async function loadCats() {
+  if (asking) return;
+  asking = true;
+  try { b.cats = await api("gb/categories"); if (state.view === "browse") { renderPane(); const t = $(".head h2"); if (t && !b.mod && b.cat) t.textContent = name(b.cat); } } catch { setTimeout(() => { asking = false; if (state.view === "browse") loadCats(); }, 15000); return; }
+  asking = false;
+}
+
+export async function goBrowse({ cat = 0, member = null, mine = false }) {
+  const same = state.view === "browse" && !b.mod && b.cat === cat && b.member?.id === member?.id && b.mine === mine;
+  if (same) { main.scrollTop = 0; return; }
+  Object.assign(b, { cat, member, mine, mod: null });
+  if (member || mine) b.search = "";
+  visit();
+  await render();
+}
+
+// Puts back what a step in the window's history showed.
+export function restore(to) {
+  Object.assign(b, { cat: to.cat, member: to.member, mine: to.mine });
+  if (to.id !== (b.mod?.id || 0)) b.mod = to.id ? { id: to.id } : null;
+}
+export function closePage() { b.mod = null; }
+
+/* ---------- one mod ---------- */
+
+export async function openPage(id, known) {
+  if (state.view === "browse" && b.mod?.id === id) return;
+  state.view = "browse";
+  state.mod = null;
+  b.mod = { id, known };
+  visit();
+  await render();
+}
+
+// The app keeps answers for a few minutes. If the list knows of a newer version, it asks again.
+async function details(id, known) {
+  const m = await api("gb/mod?id=" + id);
+  return known && known.updated > m.updated ? api("gb/mod?fresh=1&id=" + id) : m;
+}
+
+async function renderPage() {
+  const page = b.mod;
+  b.picture = 0;
+  main.scrollTop = 0;
+  const back = el("button", { class: "quiet back", onclick: () => history.back() }, icon("back"), "Back");
+  const frame = (title, body, side) => main.replaceChildren(el("div", { class: "gbmod" }, el("div", { class: "top" }, back, el("h2", {}, title)), body, side));
+  if (!page.data) {
+    frame(page.known?.name || "Loading\u2026", el("div", { class: "content" }, el("div", { class: "stage ghost" }, page.known?.image ? image(page.known.image, page.known.adult) : null)), el("aside", { id: "side" }));
+    try { page.data = await details(page.id, page.known); } catch (e) {
+      if (b.mod !== page || state.view !== "browse") return;
+      frame(page.known?.name || "This mod cannot be shown", el("div", { class: "content" }, problem(e, renderPage)),
+        el("aside", {}, el("button", { onclick: web("https://gamebanana.com/mods/" + page.id) }, "Open on GameBanana")));
+      return;
+    }
+    if (b.mod !== page || state.view !== "browse") return;
+  }
+  const m = page.data;
+  frame(m.name, el("div", { class: "content" }, gallery(m),
+    m.summary ? el("p", { class: "summary" }, m.summary) : null,
+    m.text ? el("section", { class: "text" }, clean(m.text, m.adult)) : null,
+    comments(m)), el("aside", { id: "side" }));
+  aside();
+}
+
+function aside() {
+  const side = $("#side"), m = b.mod?.data;
+  if (!side || !m) return;
+  const now = m.files.filter((f) => !f.old), old = m.files.filter((f) => f.old), mine = installed(m.id), s = standing(m);
+  const fact = (k, v) => (v ? el("div", { class: "fact" }, el("span", { class: "dim" }, k), el("span", {}, v)) : null);
+  side.replaceChildren(
+    ...mine.map((x) => el("div", { class: "mine" }, el("div", {}, el("strong", {}, isOld(x, m) ? "Update available" : "Installed"), el("p", { class: "dim" }, x.category + ", " + (x.active ? "enabled" : "disabled"))),
+      el("button", { onclick: guard(() => showInstalled(x.key)) }, "Show"))),
+    now.length ? el("button", { class: s === "installed" ? "big" : "main big", onclick: guard(() => startInstall(m.id)) }, s === "update" ? "Update" : s ? "Install again" : "Install")
+      : el("p", { class: "dim" }, "The author offers no file here."),
+    el("div", { class: "facts" },
+      el("div", { class: "fact" }, el("span", { class: "dim" }, "Author"), el("button", { class: "link", title: "Show this author's mods", onclick: guard(() => goBrowse({ member: { id: m.memberId, name: m.author } })), disabled: !m.memberId }, m.author)),
+      fact("Category", m.category), fact("Version", m.version), fact("Updated", new Date(m.updated * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })),
+      fact("Added", new Date(m.added * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })),
+      fact("Downloads", m.downloads ? compact.format(m.downloads) : ""), fact("Likes", m.likes ? compact.format(m.likes) : ""), fact("Views", m.views ? compact.format(m.views) : "")),
+    m.old ? el("p", { class: "bad" }, "The author marked this mod as outdated.") : "",
+    now.length ? el("div", { class: "files" }, el("h3", {}, now.length === 1 ? "File" : "Files"), now.map((f) => fileRow(m, f))) : "",
+    old.length ? el("details", { class: "files" }, el("summary", {}, "Older files (" + old.length + ")"), old.map((f) => fileRow(m, f))) : "",
+    el("button", { onclick: web(m.url) }, "Open on GameBanana"));
+}
+
+function fileRow(m, f) {
+  return el("div", { class: "file-row" }, el("div", {}, el("div", { class: "fname" }, f.name),
+    f.note ? el("div", { class: "dim" }, f.note) : null,
+    el("div", { class: "dim" }, [size(f.size), sinceText(f.added), f.downloads ? plural(f.downloads, "download") : ""].filter(Boolean).join(", ")),
+    f.unsafe ? el("div", { class: "bad" }, "The site's virus check warns about this file.") : null),
+    f.unsafe ? null : el("button", { title: "Install this file", "aria-label": "Install " + f.name, onclick: guard(() => startInstall(m.id, f.id)) }, icon("download")));
+}
+
+async function showInstalled(k) {
+  if (!state.mods.some((m) => m.key === k)) await load();
+  const m = state.mods.find((x) => x.key === k);
+  if (!m) throw new Error("That mod is not in the mods folder any more.");
+  state.view = "mods";
+  b.mod = null;
+  await openMod(m.id);
+}
+
+function gallery(m) {
+  if (!m.pictures.length) return null;
+  const n = m.pictures.length;
+  let open = !(m.adult && state.blur);
+  const big = el("img", { alt: "", decoding: "async" }), stage = el("div", { class: "stage", tabindex: 0, role: "group", "aria-label": "Pictures" });
+  const strip = el("div", { class: "strip" }, m.pictures.map((p, i) => el("button", { "aria-label": "Picture " + (i + 1), onclick: () => pick(i) },
+    el("img", { src: p.small || p.large, alt: "", loading: "lazy", class: open ? "" : "blur" }))));
+  function pick(i) {
+    b.picture = (i + n) % n;
+    const p = m.pictures[b.picture];
+    big.src = p.small || p.large; // the small one is there at once
+    const full = new Image();
+    full.onload = () => { if (m.pictures[b.picture] === p) big.src = p.large; };
+    full.src = p.large;
+    new Image().src = m.pictures[(b.picture + 1) % n].large;
+    [...strip.children].forEach((x, j) => x.setAttribute("aria-current", String(j === b.picture)));
+    strip.children[b.picture].scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  const arrow = (by, text) => el("button", { class: "arrow " + (by < 0 ? "left" : "right-side"), "aria-label": text, onclick: (e) => { e.stopPropagation(); pick(b.picture + by); } }, icon(by < 0 ? "prev" : "next"));
+  const uncover = el("button", { class: "uncover", onclick: (e) => { e.stopPropagation(); open = true; big.className = ""; uncover.remove(); strip.querySelectorAll("img").forEach((x) => { x.className = ""; }); } }, "Adult content. Show pictures");
+  big.className = open ? "" : "blur";
+  stage.append(big, ...(n > 1 ? [arrow(-1, "Previous picture"), arrow(1, "Next picture")] : []), ...(open ? [] : [uncover]));
+  stage.addEventListener("keydown", (e) => { if (e.key === "ArrowLeft" && !e.altKey) pick(b.picture - 1); if (e.key === "ArrowRight" && !e.altKey) pick(b.picture + 1); });
+  big.addEventListener("click", () => { if (open) zoom(m); });
+  queueMicrotask(() => pick(0));
+  return el("div", { class: "gallery" }, stage, n > 1 ? strip : null);
+}
+
+function zoom(m) {
+  const img = el("img", { src: m.pictures[b.picture].large, alt: "" });
+  const turn = (by) => { b.picture = (b.picture + by + m.pictures.length) % m.pictures.length; img.src = m.pictures[b.picture].large; };
+  dialog.className = "zoom";
+  dialog.replaceChildren(img);
+  const keys = (e) => { if (e.key === "ArrowLeft") turn(-1); if (e.key === "ArrowRight") turn(1); };
+  dialog.addEventListener("keydown", keys);
+  dialog.onclick = () => dialog.close();
+  dialog.onclose = () => { dialog.onclick = null; dialog.removeEventListener("keydown", keys); dialog.replaceChildren(); };
+  dialog.showModal();
+}
+
+// Builds the author's text again from a short list of harmless elements.
+const plain = new Set("P BR B STRONG I EM U S DEL SUP SUB UL OL LI BLOCKQUOTE CODE PRE HR TABLE THEAD TBODY TR TD TH".split(" "));
+const skip = new Set("SCRIPT STYLE TEMPLATE NOSCRIPT SVG MATH OBJECT EMBED FORM INPUT BUTTON SELECT TEXTAREA LINK META HEAD TITLE".split(" "));
+function clean(html, adult) {
+  const doc = new DOMParser().parseFromString(html, "text/html"); // nothing in it runs or loads
+  const address = (u) => { try { const x = new URL(u, "https://gamebanana.com/"); return x.protocol === "https:" ? x.href : x.protocol === "http:" ? x.href.replace("http:", "https:") : ""; } catch { return ""; } };
+  const link = (u, kids) => el("a", { href: "#", title: u, onclick: (e) => { e.preventDefault(); const id = modID(u); if (id) guard(openPage)(id); else web(u)(); } }, kids);
+  function walk(node, level) {
+    const out = [];
+    for (const x of node.childNodes) {
+      if (x.nodeType === 3) { out.push(x.data); continue; }
+      if (x.nodeType !== 1 || skip.has(x.tagName)) continue;
+      const kids = level < 40 ? walk(x, level + 1) : [];
+      if (plain.has(x.tagName)) out.push(el(x.tagName.toLowerCase(), {}, kids));
+      else if (/^H[1-6]$/.test(x.tagName)) out.push(el("h4", {}, kids));
+      else if (x.tagName === "A") { const u = address(x.getAttribute("href")); out.push(...(u && x.hasAttribute("href") ? [link(u, kids.length ? kids : [u])] : kids)); }
+      else if (x.tagName === "IMG") { const u = address(x.getAttribute("src")); if (/^https:\/\/images\.gamebanana\.com\//.test(u)) out.push(el("img", { src: u, alt: x.getAttribute("alt") || "", loading: "lazy", class: adult && state.blur ? "blur" : "" })); }
+      else if (x.tagName === "IFRAME") { const u = address(x.getAttribute("src")); if (u) out.push(link(u.replace("www.youtube.com/embed/", "www.youtube.com/watch?v="), ["Watch the video"])); }
+      else if (x.tagName === "DIV" || x.tagName === "SECTION") out.push(el("div", {}, kids));
+      else out.push(...kids);
+    }
+    return out;
+  }
+  return walk(doc.body, 0);
+}
+
+function comments(m) {
+  if (!m.comments) return null;
+  const box = el("div");
+  let page = 0;
+  const next = guard(async (e) => {
+    const b2 = e.currentTarget;
+    b2.disabled = true;
+    try {
+      const r = await api("gb/comments?id=" + m.id + "&page=" + ++page);
+      box.append(...r.comments.map((c) => el("div", { class: "comment" }, el("div", {}, el("strong", {}, c.author), el("span", { class: "dim" }, " " + sinceText(c.added))), el("div", { class: "text" }, clean(c.text)))));
+      if (r.more) b2.textContent = "More comments"; else b2.remove();
+    } catch (x) { page--; throw x; } finally { b2.disabled = false; }
+  });
+  return el("section", {}, el("h3", {}, "Comments"), box, el("button", { onclick: next }, "Show comments (" + m.comments + ")"));
+}
+
+/* ---------- installing ---------- */
+
+async function startInstall(id, fileID, known) {
+  const m = b.mod?.id === id && b.mod.data || await details(id, known);
+  const files = m.files.filter((f) => !f.unsafe && (!f.old || f.id === fileID)), mine = installed(id);
+  if (!files.length) throw new Error("The author offers no file here that can be installed.");
+  let file = files.find((f) => f.id === fileID) || files[0];
+  // An outdated version is the one to replace first.
+  let replace = mine.find((x) => isOld(x, m))?.id || "", named = false;
+  const folders = [...new Set(state.mods.map((x) => x.category))];
+  const match = folders.find((c) => c.toLowerCase() === m.category.toLowerCase()) || m.category || "Other Misc";
+  const names = [...new Map([match, ...folders, ...all(b.cats || []).filter((c) => !c.kids.length).map((c) => c.name)].map((c) => [c.toLowerCase(), c])).values()];
+  const suggest = () => (files.length > 1 && mine.length ? m.name + " - " + file.name.replace(/\.[^.]*$/, "") : m.name);
+  const title = el("input", { type: "text", value: suggest(), maxlength: 120, oninput: () => { named = true; } });
+  const folder = el("select", {}, names.sort((x, y) => (y === match) - (x === match) || x.localeCompare(y)).map((c) => el("option", { value: c }, c)));
+  const on = el("input", { type: "checkbox", checked: b.enableNew });
+  const fresh = el("div", { class: "form" }, el("label", {}, "Name", title), el("label", {}, "Character folder", folder), el("label", { class: "check" }, on, "Enable it right after installing"));
+  const kept = el("p", { class: "dim" }, "The old version and your changes to it are kept. History brings them back.");
+  const radio = (group, value, checked, run, ...text) => el("label", { class: "choice" }, el("input", { type: "radio", name: group, value, checked, onchange: run }), el("span", {}, text));
+  const swap = () => { fresh.hidden = Boolean(replace); kept.hidden = !replace; };
+  const body = el("div", {},
+    files.length > 1 ? el("fieldset", {}, el("legend", {}, "Which file?"), files.map((f) => radio("file", f.id, f === file, () => { file = f; if (!named) title.value = suggest(); },
+      el("span", { class: "fname" }, f.name), f.note ? el("span", { class: "dim" }, f.note) : null, el("span", { class: "dim" }, size(f.size) + ", " + sinceText(f.added))))) : el("p", { class: "dim" }, file.name + ", " + size(file.size)),
+    mine.length ? el("fieldset", {}, el("legend", {}, "You have this mod already"),
+      mine.map((x) => radio("old", x.id, x.id === replace, () => { replace = x.id; swap(); }, "Replace " + x.category + " / " + x.name)),
+      radio("old", "", !replace, () => { replace = ""; swap(); }, "Install next to it")) : null,
+    fresh, kept);
+  swap();
+  const yes = await new Promise((done) => show(true, m.name, body, (close) => [
+    el("button", { onclick: () => close(false) }, "Cancel"), el("button", { class: "main", autofocus: true, onclick: () => close(true) }, "Install")], done));
+  if (!yes) return;
+  if (!replace && on.checked !== b.enableNew) { b.enableNew = on.checked; api("browse", { enableNew: b.enableNew }).catch(() => {}); }
+  await api("install", { mod: id, file: file.id, name: title.value, category: folder.value, on: on.checked, replace });
+  watch();
+}
+
+/* ---------- downloads in the left pane ---------- */
+
+let watching = false;
+const told = new Set();
+export async function watch() {
+  if (watching) return;
+  watching = true;
+  try {
+    for (;;) {
+      const ds = await api("downloads");
+      const done = ds.filter((d) => d.state === "done" && !told.has(d.id));
+      for (const d of done) told.add(d.id);
+      if (done.length && !dialog.open) {
+        await load();
+        refreshBadges();
+        if (state.view === "mods" && !state.mod) state.refill?.(); else renderPane();
+      }
+      for (const d of done) {
+        toast(d.name + (d.update ? " is updated" : " is installed") + (d.on ? ". Press F10 in game." : d.update ? "." : " and disabled.") + (d.leftOut ? " Left out " + d.leftOut.length + (d.leftOut.length === 1 ? " program." : " programs.") : ""),
+          { label: "Show", run: guard(() => showInstalled(d.key)) });
+        api("downloads/drop", { id: d.id }).catch(() => {});
+      }
+      const open = ds.filter((d) => d.state !== "done");
+      draw(open);
+      if (!open.some((d) => d.state !== "failed")) return;
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  } catch { /* the next install starts it again */ } finally { watching = false; }
+}
+
+function draw(ds) {
+  const box = $("#downloads"), have = new Map([...box.children].map((n) => [n.dataset.id, n]));
+  box.hidden = !ds.length;
+  for (const d of ds) {
+    const id = String(d.id), text = { waiting: "Waiting", unpacking: "Unpacking", failed: d.error, downloading: d.total ? size(d.got) + " of " + size(d.total) : "Starting" }[d.state];
+    let n = have.get(id);
+    have.delete(id);
+    if (!n || n.dataset.state !== d.state) {
+      const drop = guard(async () => { await api("downloads/drop", { id: d.id }); n.remove(); box.hidden = !box.children.length; });
+      const fresh = el("div", { class: "dl", "data-id": id, "data-state": d.state },
+        el("div", { class: "line" }, el("span", { class: "cat", title: d.name }, d.name), el("button", { "aria-label": (d.state === "failed" ? "Close " : "Cancel ") + d.name, title: d.state === "failed" ? "Close" : "Cancel", onclick: drop }, icon("off"))),
+        d.state === "failed" ? null : el("progress", { max: 1, "aria-label": d.name }), el("div", { class: "dim info" }),
+        d.state === "failed" ? el("button", { class: "again", onclick: guard(async () => { await api("downloads/retry", { id: d.id }); watch(); }) }, "Try again") : null);
+      if (n) n.replaceWith(fresh); else box.append(fresh);
+      n = fresh;
+    }
+    n.querySelector(".info").textContent = text;
+    const bar = n.querySelector("progress");
+    if (bar) { if (d.state === "downloading" && d.total) bar.value = d.got / d.total; else bar.removeAttribute("value"); }
+  }
+  for (const n of have.values()) n.remove();
+}

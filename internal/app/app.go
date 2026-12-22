@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fgxdu00/zzz-mod-configurator/internal/gamebanana"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/ini"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/keys"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/library"
@@ -21,10 +22,14 @@ import (
 type App struct {
 	mu    sync.Mutex
 	Store *store.Store
+	GB    *gamebanana.Client
 	lib   *library.Library
+	queue queue
 }
 
-func New(s *store.Store) *App { return &App{Store: s} }
+func New(s *store.Store) *App {
+	return &App{Store: s, GB: gamebanana.New(), queue: queue{slots: make(chan struct{}, 2)}}
+}
 
 type FileEdit struct {
 	Hash     string            `json:"hash"` // the version the user was looking at
@@ -179,15 +184,22 @@ func (a *App) rename(m *library.Mod, on bool) error {
 	if _, err := os.Lstat(to); err == nil {
 		return fmt.Errorf("%s cannot be switched: there already is a folder named %s", m.Name, name)
 	}
-	// Windows refuses while any file inside is open, which often lasts only a moment.
-	var err error
+	err := rename(m.Dir(), to)
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s cannot be switched now, because another program is using its files. Try again in a moment (%w)", m.Name, err)
+}
+
+// rename tries for a moment, because Windows refuses while any file inside is open.
+func rename(from, to string) (err error) {
 	for range 8 {
-		if err = os.Rename(m.Dir(), to); err == nil {
+		if err = os.Rename(from, to); err == nil {
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return fmt.Errorf("%s cannot be switched now, because another program is using its files. Try again in a moment (%w)", m.Name, err)
+	return err
 }
 
 func (a *App) Preview(cs []ModChange) (*Plan, error) {
@@ -512,6 +524,12 @@ func (a *App) Undo(id string, force bool) error {
 	e, err := a.Store.Entry(id)
 	if err != nil {
 		return err
+	}
+	if e.Undone {
+		return fmt.Errorf("that is undone already")
+	}
+	if e.Swap != nil {
+		return a.undoSwap(e)
 	}
 	var files []*FilePlan
 	for _, s := range e.Files {

@@ -1,0 +1,305 @@
+package app
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/md5"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/fgxdu00/zzz-mod-configurator/internal/gamebanana"
+	"github.com/fgxdu00/zzz-mod-configurator/internal/store"
+)
+
+// site is a small stand-in for GameBanana.
+type site struct {
+	archive []byte
+	md5     string
+	updated int64
+	cut     atomic.Int32 // how many downloads break off halfway
+	resumed atomic.Int32
+	slow    atomic.Bool
+	unsafe  string
+}
+
+func (s *site) set(files map[string]string) {
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for n, c := range files {
+		w, _ := z.CreateHeader(&zip.FileHeader{Name: n}) // not compressed
+		w.Write([]byte(c))
+	}
+	z.Close()
+	h := md5.Sum(b.Bytes())
+	s.archive, s.md5 = b.Bytes(), hex.EncodeToString(h[:])
+}
+
+func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	base := "http://" + r.Host
+	switch r.URL.Path {
+	case "/apiv11/Mod/77/ProfilePage":
+		json.NewEncoder(w).Encode(map[string]any{
+			"_idRow": 77, "_sName": "Coat: Red / Blue?", "_tsDateAdded": 1.7e9, "_tsDateUpdated": s.updated, "_sVersion": "2.0",
+			"_aSubmitter": map[string]any{"_idRow": 5, "_sName": "Maker"}, "_aCategory": map[string]any{"_sName": "Anna", "_sProfileUrl": "https://gamebanana.com/mods/cats/9"},
+			"_aPreviewMedia": map[string]any{"_aImages": []any{map[string]any{"_sBaseUrl": "https://images.gamebanana.com/img", "_sFile": "a.png"}}},
+			"_aFiles":        []any{map[string]any{"_idRow": 700, "_sFile": "coat.zip", "_nFilesize": len(s.archive), "_sMd5Checksum": s.md5, "_sDownloadUrl": base + "/dl/700", "_sAvResult": s.unsafe}},
+		})
+	case "/dl/700":
+		http.Redirect(w, r, "/files/coat.zip", http.StatusFound)
+	case "/files/coat.zip":
+		if r.Header.Get("Range") != "" {
+			s.resumed.Add(1)
+		}
+		if s.slow.Load() {
+			w.Header().Set("Content-Length", fmt.Sprint(len(s.archive)))
+			w.Write(s.archive[:10])
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		if s.cut.Add(-1) >= 0 {
+			w.Header().Set("Content-Length", fmt.Sprint(len(s.archive)))
+			w.Write(s.archive[:len(s.archive)/2])
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		}
+		http.ServeContent(w, r, "coat.zip", time.Time{}, bytes.NewReader(s.archive))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+const jacket = "[Constants]\nglobal persist $look = 0\n\n[KeyLook]\nkey = 1\ntype = cycle\n$look = 0,1,2\n"
+
+func shop(t *testing.T) (*App, *site, string) {
+	t.Helper()
+	root := t.TempDir()
+	mods := filepath.Join(root, "ZZMI", "Mods")
+	if err := os.MkdirAll(filepath.Join(mods, "anna"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(root, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &site{updated: 1.75e9}
+	s.set(map[string]string{"Coat v1/coat.ini": jacket, "Coat v1/tex/a.dds": "one", "Coat v1/setup.exe": "MZ"})
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	a := New(st)
+	a.GB.Site, a.GB.Pause = srv.URL, time.Millisecond
+	if err := a.SetFolder(mods); err != nil {
+		t.Fatal(err)
+	}
+	return a, s, mods
+}
+
+func finish(t *testing.T, a *App, r InstallRequest) Download {
+	t.Helper()
+	d, err := a.Install(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 500 {
+		for _, x := range a.Downloads() {
+			if x.ID == d.ID && (x.State == "done" || x.State == "failed") {
+				return x
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the install does not end")
+	return Download{}
+}
+
+func read(t *testing.T, parts ...string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(parts...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func gone(p ...string) bool { _, err := os.Stat(filepath.Join(p...)); return os.IsNotExist(err) }
+
+func TestInstall(t *testing.T) {
+	a, s, mods := shop(t)
+	s.cut.Store(2) // the connection breaks twice
+	r := InstallRequest{Mod: 77, File: 700, Name: "Coat: Red / Blue?", Category: "Anna"}
+	d := finish(t, a, r)
+	if d.State != "done" || d.Name != "Coat - Red - Blue" || d.Category != "anna" || len(d.LeftOut) != 1 || s.resumed.Load() != 2 {
+		t.Fatalf("%+v, resumed %d", d, s.resumed.Load())
+	}
+	dir := filepath.Join(mods, "anna", "DISABLED_Coat - Red - Blue")
+	if read(t, dir, "coat.ini") != jacket || read(t, dir, "tex", "a.dds") != "one" || !gone(dir, "setup.exe") {
+		t.Error("wrong content")
+	}
+	m := a.Mod(d.Key)
+	if m == nil || m.Active || m.Author != "Maker" || m.URL != "https://gamebanana.com/mods/77" || m.Updated != time.Now().Format(time.DateOnly) {
+		t.Fatalf("%+v", m)
+	}
+	// Once more: a new folder, and the first one stays.
+	r.On = true
+	if d = finish(t, a, r); d.Name != "Coat - Red - Blue (2)" || !a.Mod(d.Key).Active {
+		t.Errorf("%+v", d)
+	}
+	if es, _ := os.ReadDir(filepath.Join(a.Store.Dir, "downloads")); len(es) != 0 {
+		t.Error("leftovers:", es)
+	}
+}
+
+func TestUpdateAndUndo(t *testing.T) {
+	a, s, mods := shop(t)
+	first := finish(t, a, InstallRequest{Mod: 77, File: 700, Name: "Coat", Category: "Anna", On: true})
+	dir := filepath.Join(mods, "anna", "Coat")
+	yes := true
+	m := a.Mod(first.Key)
+	if _, err := a.Apply([]ModChange{{Mod: m.ID, Bake: &yes, Files: map[string]FileEdit{"coat.ini": {Hash: m.Files[0].Hash, Values: map[string]string{"look": "2"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	baked := read(t, dir, "coat.ini")
+	os.WriteFile(filepath.Join(dir, "mine.txt"), []byte("note"), 0o644)
+	os.WriteFile(filepath.Join(dir, "preview.jpg"), []byte("my picture"), 0o644)
+
+	s.set(map[string]string{"coat.ini": jacket + "; new\n", "tex/b.dds": "two"})
+	d := finish(t, a, InstallRequest{Mod: 77, File: 700, Name: "x", Category: "y", Replace: m.ID})
+	if d.State != "done" || d.Key != first.Key || !d.On {
+		t.Fatalf("%+v", d)
+	}
+	if read(t, dir, "coat.ini") != jacket+"; new\n" || !gone(dir, "tex", "a.dds") || read(t, dir, "preview.jpg") != "my picture" {
+		t.Error("the update is not complete")
+	}
+	if !a.Mod(d.Key).Lost {
+		t.Error("the app does not offer to put the look back")
+	}
+	if err := a.Undo(d.Entry, false); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, dir, "coat.ini") != baked || read(t, dir, "mine.txt") != "note" || read(t, dir, "tex", "a.dds") != "one" || !gone(dir, "tex", "b.dds") {
+		t.Error("undo did not bring the old version back")
+	}
+	if a.Undo(d.Entry, false) == nil {
+		t.Error("undone twice")
+	}
+	h, _ := a.Store.History()
+	if err := a.Undo(h[0].ID, false); err != nil { // undo the undo
+		t.Fatal(err)
+	}
+	if read(t, dir, "tex", "b.dds") != "two" {
+		t.Error("the update did not come back")
+	}
+	h, _ = a.Store.History()
+	if err := a.Undo(h[0].ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Undo(first.Entry, false); err != nil { // and the first install
+		t.Fatal(err)
+	}
+	if !gone(dir) || a.Mod(first.Key) != nil {
+		t.Error("the mod is still there")
+	}
+}
+
+func TestInstallProblems(t *testing.T) {
+	a, s, mods := shop(t)
+	r := InstallRequest{Mod: 77, File: 700, Name: "Coat", Category: "Anna"}
+	empty := func(what string) {
+		t.Helper()
+		if es, _ := os.ReadDir(filepath.Join(mods, "anna")); len(es) != 0 {
+			t.Errorf("%s: %v is in the mods folder", what, es)
+		}
+	}
+	good := s.md5
+	s.md5 = strings.Repeat("0", 32)
+	if d := finish(t, a, r); d.State != "failed" || d.Error != gamebanana.ErrChecksum.Error() {
+		t.Errorf("checksum: %+v", d)
+	}
+	empty("checksum")
+	s.md5, s.unsafe = good, "infected"
+	if d := finish(t, a, r); d.State != "failed" || !strings.Contains(d.Error, "virus") {
+		t.Errorf("virus: %+v", d)
+	}
+	s.unsafe = ""
+	r.File = 701
+	if d := finish(t, a, r); !strings.Contains(d.Error, "took this file down") {
+		t.Errorf("file gone: %+v", d)
+	}
+	r.File, r.Mod = 700, 78
+	if d := finish(t, a, r); d.Error != gamebanana.ErrGone.Error() {
+		t.Errorf("mod gone: %+v", d)
+	}
+	r.Mod = 77
+	s.slow.Store(true)
+	d, err := a.Install(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Install(r); err == nil {
+		t.Error("the same file twice at the same time")
+	}
+	time.Sleep(50 * time.Millisecond)
+	a.Drop(d.ID)
+	time.Sleep(50 * time.Millisecond)
+	if len(a.queue.slots) != 0 {
+		t.Error("cancelling does not stop the download")
+	}
+	empty("cancel")
+	for _, name := range []string{"", "..", "/", "???"} {
+		if _, err := a.Install(InstallRequest{Mod: 77, File: 700, Name: name, Category: "Anna"}); err == nil {
+			t.Errorf("name %q", name)
+		}
+		if _, err := a.Install(InstallRequest{Mod: 77, File: 700, Name: "x", Category: name}); err == nil && name != "/" && name != "???" {
+			t.Errorf("category %q", name)
+		}
+	}
+	h, _ := a.Store.History()
+	if len(h) != 0 {
+		t.Error("failed installs are in the history")
+	}
+}
+
+func TestRecover(t *testing.T) {
+	a, s, mods := shop(t)
+	first := finish(t, a, InstallRequest{Mod: 77, File: 700, Name: "Coat", Category: "Anna", On: true})
+	s.set(map[string]string{"coat.ini": jacket})
+	d := finish(t, a, InstallRequest{Mod: 77, File: 700, Name: "Coat", Category: "Anna", Replace: first.Key})
+	e, _ := a.Store.Entry(d.Entry)
+	kept := filepath.Join(a.Store.Dir, filepath.FromSlash(e.Swap.Kept))
+	parked := filepath.Join(mods, "anna", "DISABLED_zmc-"+filepath.Base(kept))
+	coatDir := filepath.Join(mods, "anna", "Coat")
+
+	os.Rename(kept, parked) // stopped before the old version was put away
+	a.Recover()
+	if gone(kept) || !gone(parked) || gone(coatDir) {
+		t.Error("the old version was not put away")
+	}
+	os.Rename(kept, parked) // stopped before the new version came in
+	os.RemoveAll(coatDir)
+	a.Recover()
+	if read(t, coatDir, "tex", "a.dds") != "one" || !gone(parked) {
+		t.Error("the old version did not come back")
+	}
+}
+
+func TestPictureSizes(t *testing.T) {
+	var b bytes.Buffer
+	png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 1920, 1080)))
+	img, _, _ := image.Decode(&b)
+	out, err := encode(img, crop(img.Bounds(), 600, 722), 600, 722)
+	c, kind, e := image.DecodeConfig(bytes.NewReader(out))
+	if err != nil || e != nil || kind != "jpeg" || c.Width != 600 || c.Height != 722 {
+		t.Error(kind, c, err, e)
+	}
+}

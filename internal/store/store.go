@@ -20,6 +20,10 @@ type Settings struct {
 	BlurNSFW bool   `json:"blurNsfw"`
 	Sort     string `json:"sort,omitempty"`
 	Reverse  bool   `json:"reverse,omitempty"`
+
+	BrowseSort string `json:"browseSort,omitempty"`
+	HideAdult  bool   `json:"hideAdult,omitempty"`
+	EnableNew  bool   `json:"enableNew,omitempty"` // switch new mods on right after installing
 }
 
 // Preset is a saved look: values per config file.
@@ -49,7 +53,15 @@ type Entry struct {
 	Time   time.Time  `json:"time"`
 	Title  string     `json:"title"`
 	Files  []Snapshot `json:"files"`
+	Swap   *Swap      `json:"swap,omitempty"`
 	Undone bool       `json:"undone"`
+}
+
+// Swap is a whole mod folder that was put into the mods folder, taken out of it, or both.
+type Swap struct {
+	In   string `json:"in,omitempty"`   // the mod that came in, as Category/Folder
+	Out  string `json:"out,omitempty"`  // where the mod that went out had been
+	Kept string `json:"kept,omitempty"` // where its folder is now, inside the data folder
 }
 
 type Store struct {

@@ -90,6 +90,7 @@ type Mod struct {
 
 	Added   time.Time `json:"added"`
 	Changed time.Time `json:"changed"` // the newest config, or the update date from the mod manager
+	Updated string    `json:"updated"` // the day the mod manager or this app installed this version
 
 	dir string
 }
@@ -109,11 +110,12 @@ var (
 // OffPrefix at the start of a folder name makes the mod loader skip the folder.
 const OffPrefix = "DISABLED_"
 
-func clean(folder string) string { return reDisabled.ReplaceAllString(folder, "") }
+// Clean takes the prefix of a disabled folder away.
+func Clean(folder string) string { return reDisabled.ReplaceAllString(folder, "") }
 
 func ModKey(id string) string {
 	cat, name, _ := strings.Cut(id, "/")
-	return strings.ToLower(cat + "/" + clean(name))
+	return strings.ToLower(cat + "/" + Clean(name))
 }
 
 func text(b string) string { return strings.ToValidUTF8(b, "?") }
@@ -134,7 +136,7 @@ func Scan(dir string) (*Library, error) {
 			continue
 		}
 		for _, e := range mods {
-			if !e.IsDir() {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), OffPrefix+"zmc-") { // being moved by this app
 				continue
 			}
 			m := lib.readMod(c.Name(), e.Name())
@@ -181,7 +183,7 @@ func Version(dir string) string {
 
 func (lib *Library) readMod(cat, folder string) *Mod {
 	m := &Mod{
-		ID: cat + "/" + folder, Key: ModKey(cat + "/" + folder), Name: text(clean(folder)), Category: cat,
+		ID: cat + "/" + folder, Key: ModKey(cat + "/" + folder), Name: text(Clean(folder)), Category: cat,
 		Active: !reDisabled.MatchString(folder) && !reDisabled.MatchString(cat),
 		dir:    filepath.Join(lib.Dir, cat, folder), Files: []*File{},
 	}
@@ -196,6 +198,7 @@ func (lib *Library) readMod(cat, folder string) *Mod {
 			m.URL = meta.URL
 		}
 	}
+	m.Updated = meta.DateUpdated
 	m.dates(meta.DateAdded, meta.DateUpdated)
 	if p := m.ImagePath(); p != "" {
 		m.Image = true
@@ -453,7 +456,7 @@ func (m *Mod) ImagePath() string {
 func (m *Mod) Dir() string { return m.dir }
 
 // Folder is the name of the mod's folder when it is switched on.
-func (m *Mod) Folder() string { return clean(filepath.Base(m.dir)) }
+func (m *Mod) Folder() string { return Clean(filepath.Base(m.dir)) }
 
 func (m *Mod) File(rel string) *File {
 	for _, f := range m.Files {
@@ -505,7 +508,7 @@ func (lib *Library) saved(m *Mod, f *File, name string) (string, bool) {
 	}
 	v, ok := lib.Saved[strings.ToLower(`$\`+scope+`\`+name)]
 	if !ok && !m.Active && f.model.Namespace == "" {
-		on := `mods\` + m.Category + `\` + clean(filepath.Base(m.dir)) + `\` + strings.ReplaceAll(f.Rel, "/", `\`)
+		on := `mods\` + m.Category + `\` + Clean(filepath.Base(m.dir)) + `\` + strings.ReplaceAll(f.Rel, "/", `\`)
 		v, ok = lib.Saved[strings.ToLower(`$\`+on+`\`+name)]
 	}
 	return v, ok && ini.IsNumber(v)

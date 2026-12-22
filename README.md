@@ -1,10 +1,12 @@
 # ZZZ Mod Configurator
 
 A Windows app that changes the settings of Zenless Zone Zero mods (ZZMI `.ini` mods).
-It never creates mods and never deletes any part of one.
+It never deletes any part of a mod.
 
 ## What it does
 
+- **Browse** GameBanana: search, categories, sorting, pictures, description and comments. Install a mod or
+  one of its files with a click (zip, 7z and rar), see which mods you have and which have an update.
 - **Enable or disable** mods, with a switch on every mod.
 - **Bake**: locks the look you picked and switches the mod's hotkeys off. Works on many mods at once.
 - **Unbake**: brings the hotkeys back and keeps your look. Also works on files baked by ZZ Bind Manager.
@@ -33,6 +35,10 @@ The window needs Microsoft Edge WebView2, which is part of Windows 11. Without i
   the file as a comment that starts with `;zmc-`, so a mod can be reset even without the app's history.
 - Enabling or disabling a mod renames its folder: a name that starts with `DISABLED_` is off. The mod loader and
   FlairX use the same rule.
+- Installing puts one new folder into `Mods\<Character>`, with the `mod.json` and pictures FlairX uses. New mods are
+  disabled unless you tick the box. Programs and scripts in an archive are left out.
+- Updating takes the old folder out as a whole and keeps it in `data\kept`. Undoing an install does the same with the
+  new one. Nothing in there is ever deleted by the app.
 - Next to the app, in `data`: settings, presets, history and a copy of every file from before each save.
   Keep this folder.
 
@@ -58,4 +64,6 @@ To also test on copies of real mods: `ZMC_LAB=<folder with copies> go test ./int
 | `internal/library` | reads all mods, finds conflicts |
 | `internal/app` | preview, save, undo |
 | `internal/store` | settings, presets, history |
+| `internal/gamebanana` | reads GameBanana, downloads files |
+| `internal/unpack` | takes mods out of archives safely |
 | `internal/server`, `web` | the window |

@@ -24,16 +24,17 @@ func main() {
 	mods := flag.String("mods", "", "mods folder to use (saved for next time)")
 	data := flag.String("data", "", "folder for settings, presets and backups")
 	addr := flag.String("addr", "127.0.0.1:0", "local address")
+	site := flag.String("site", "", "address of a test server to use instead of GameBanana")
 	headless := flag.Bool("no-window", false, "print the address instead of opening a window")
 	flag.Parse()
 
-	if err := run(*mods, *data, *addr, *headless); err != nil {
+	if err := run(*mods, *data, *addr, *site, *headless); err != nil {
 		fail(err)
 		os.Exit(1)
 	}
 }
 
-func run(mods, data, addr string, headless bool) error {
+func run(mods, data, addr, site string, headless bool) error {
 	if data == "" {
 		var err error
 		if data, err = dataDir(); err != nil {
@@ -51,11 +52,15 @@ func run(mods, data, addr string, headless bool) error {
 	defer release()
 	removeOldCopies()
 	a := app.New(st)
+	if site != "" {
+		a.GB.Site = site
+	}
 	if mods != "" {
 		if err := a.SetFolder(mods); err != nil {
 			return err
 		}
 	}
+	a.Recover()
 	ui, err := fs.Sub(web, "web")
 	if err != nil {
 		return err

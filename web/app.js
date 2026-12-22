@@ -1,62 +1,22 @@
-const $ = (s, r = document) => r.querySelector(s);
-const main = $("#main"), dialog = $("#dialog"), toastBox = $("#toast");
+import { applySettings, closePage, openPage, paneItems, place as browsePlace, refreshBadges, renderBrowse, restore, watch } from "./browse.js";
+import { $, main, dialog, el, icon, api } from "./ui.js";
 
-// Builds an element. Text always goes in as text, never as HTML.
-function el(tag, props = {}, ...kids) {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v == null || v === false) continue;
-    if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
-    else if (k === "class") n.className = v;
-    else if (k === "value" || k === "checked" || k === "disabled") n[k] = v;
-    else n.setAttribute(k, v === true ? "" : v);
-  }
-  n.append(...kids.flat(9).filter((x) => x != null && x !== false));
-  return n;
-}
+const toastBox = $("#toast");
 
-const shapes = {
-  mods: "M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z", conflicts: "M12 4 21 19.5H3zM12 10v4.5M12 17v.2",
-  history: "M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4v4h4M12 8v4.5l3 1.8", settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
-  sort: "M8 5v14M4.5 15.5 8 19l3.5-3.5M16 19V5M12.5 8.5 16 5l3.5 3.5", select: "M4 6.5l1.8 1.8L9 5M4 16.5l1.8 1.8L9 15M13 7h7M13 17h7",
-  back: "M19 12H5M11 6l-6 6 6 6", check: "M5 12.5l4.5 4.5L19 7.5", off: "M6 6l12 12M18 6 6 18",
-  folder: "M4 18.5v-13h5l2 2.5h9v10.5z", copy: "M9 9h10v10H9zM15 9V5H5v10h4",
-};
-function icon(name) {
-  const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
-  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "icon"); s.setAttribute("aria-hidden", "true");
-  p.setAttribute("d", shapes[name]); s.append(p);
-  return s;
-}
-
-async function api(path, body) {
-  let r;
-  try {
-    r = await fetch("/api/" + path, body === undefined ? {} : {
-      method: "POST", headers: { "Content-Type": "application/json", "X-ZMC": "1" }, body: JSON.stringify(body),
-    });
-  } catch {
-    throw new Error("The app stopped. Close this window and open it again.");
-  }
-  const data = await r.json().catch(() => ({ error: "Unexpected answer from the app." }));
-  if (!r.ok) throw Object.assign(new Error(data.error), data);
-  return data;
-}
-
-const state = {
+export const state = {
   view: "mods", mods: [], conflicts: [], blur: false,
   cat: "", search: "", selecting: false, picked: new Set(), listY: 0, sort: "character", reverse: false,
   mod: null, find: null, edits: {}, hide: null, presetName: "",
 };
 
 let toastTimer;
-function toast(text, action, bad) {
+export function toast(text, action, bad) {
   clearTimeout(toastTimer);
   toastBox.replaceChildren(el("span", { class: bad ? "bad" : "" }, text),
     action ? el("button", { onclick: () => { toastBox.replaceChildren(); action.run(); } }, action.label) : "");
   toastTimer = setTimeout(() => toastBox.replaceChildren(), bad ? 12000 : 9000);
 }
-const guard = (f) => async (...a) => {
+export const guard = (f) => async (...a) => {
   try { await f(...a); } catch (e) {
     if (e.needFolder) { state.view = "settings"; await render(); } else toast(e.message, null, true);
   }
@@ -64,11 +24,12 @@ const guard = (f) => async (...a) => {
 
 /* ---------- loading ---------- */
 
-async function load() {
+export async function load() {
   const { version } = await api("version"); // first, so a change during loading is noticed later
   const [lib, set] = await Promise.all([api("library"), api("settings")]);
   state.mods = lib.mods;
   state.blur = set.settings.blurNsfw;
+  applySettings(set.settings);
   state.sort = sorts[set.settings.sort] ? set.settings.sort : "character";
   state.reverse = Boolean(set.settings.reverse);
   sortMods();
@@ -90,6 +51,7 @@ async function sync() {
     if ((await api("version")).version === state.version || dialog.open || pending() || $(".context")) return;
     const id = state.mod?.mod.id;
     if (!id && state.view === "mods") { await load(); state.refill(); return; }
+    if (state.view === "browse") { await load(); refreshBadges(); renderPane(); return; }
     await load();
     if (id && !state.mods.some((m) => m.key === state.mod.mod.key)) {
       const name = state.mod.mod.name;
@@ -112,13 +74,14 @@ addEventListener("focus", sync);
 
 // Every page is a step in the window's own history, so the mouse's side buttons work.
 let step = 0, ignore = false;
-const place = () => ({ step, view: state.view, mod: state.mod?.mod.key || null });
-function visit() { step++; history.pushState(place(), ""); }
+const place = () => ({ step, view: state.view, mod: state.mod?.mod.key || null, browse: state.view === "browse" ? browsePlace() : null });
+export function visit() { step++; history.pushState(place(), ""); }
 
 async function go(view, cat) {
-  if (state.view === view && !state.mod && cat === undefined) return;
+  if (state.view === view && !state.mod && cat === undefined && !browsePlace().id) return;
   if (!(await leave())) return;
-  const moved = state.view !== view || state.mod;
+  const moved = state.view !== view || state.mod || browsePlace().id;
+  closePage();
   state.view = view;
   state.mod = null;
   if (cat !== undefined) { state.cat = cat; state.listY = 0; }
@@ -141,6 +104,7 @@ addEventListener("popstate", guard(async (e) => {
   if (dialog.open || !(await leave())) { ignore = true; history.go(-by); return; }
   state.view = to.view;
   state.mod = null;
+  if (to.browse) restore(to.browse); else closePage();
   if (to.mod) {
     if (!state.mods.some((m) => m.key === to.mod)) toast("That mod is not in the mods folder any more.");
     else { state.find = null; state.presetName = ""; await fetchMod(to.mod); }
@@ -174,14 +138,15 @@ function leave() {
   return ask("Leave without saving?", "Your changes to this mod are not saved yet.", "Leave");
 }
 
-async function render() {
+export async function render() {
   renderPane();
   if (state.mod) { renderMod(); main.scrollTop = 0; return; }
+  if (state.view === "browse") return renderBrowse(); // it scrolls by itself
   await { mods: renderMods, conflicts: renderConflicts, history: renderHistory, settings: renderSettings }[state.view]();
   main.scrollTop = state.view === "mods" ? state.listY : 0;
 }
 
-function renderPane() {
+export function renderPane() {
   const inMods = state.view === "mods";
   for (const b of document.querySelectorAll("nav button")) {
     if (b.dataset.view === state.view && !(inMods && state.cat)) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
@@ -191,6 +156,16 @@ function renderPane() {
     const c = counts.get(m.category) || [0, 0];
     counts.set(m.category, [c[0] + (m.active ? 1 : 0), c[1] + 1]);
   }
+  if (state.view === "browse") {
+    const box = $("#cats"), y = box.dataset.of === "browse" ? box.scrollTop : 0;
+    box.replaceChildren(...paneItems());
+    box.dataset.of = "browse";
+    box.ariaLabel = "Categories";
+    box.scrollTop = y;
+    return;
+  }
+  $("#cats").dataset.of = "mods";
+  $("#cats").ariaLabel = "Characters";
   if (state.cat && !counts.has(state.cat)) state.cat = "";
   $("#cats").replaceChildren(...[...counts].sort((a, b) => a[0].localeCompare(b[0])).map(([c, [on, all]]) =>
     el("button", { "aria-current": inMods && state.cat === c ? "page" : null, title: on + " of " + all + " enabled", onclick: guard(() => go("mods", c)) },
@@ -240,17 +215,29 @@ function sortMenu(fill) {
     $(".menu > button").focus();
     await api("sort", { sort, reverse });
   });
-  const item = (text, on, run) => el("button", { role: "menuitemradio", "aria-checked": String(on), onclick: run }, el("span", { class: "tick" }, on ? icon("check") : null), text);
-  const list = el("div", { class: "items", role: "menu", "aria-label": "Sort by", hidden: true },
-    Object.entries(sorts).map(([k, [text]]) => item(text, k === state.sort, set(k, false))), el("hr"),
-    ways.map((text, i) => item(text, state.reverse === Boolean(i), set(state.sort, Boolean(i)))));
+  return dropMenu("sort", "Sort: ", title, [
+    Object.entries(sorts).map(([k, [text]]) => [text, k === state.sort, set(k, false)]),
+    ways.map((text, i) => [text, state.reverse === Boolean(i), set(state.sort, Boolean(i))])]);
+}
+
+// A button that opens a list. Each group holds entries of name, chosen or not, and what to do.
+export function dropMenu(shape, before, title, groups) {
+  const item = ([text, on, run]) => el("button", { role: "menuitemradio", "aria-checked": String(on), onclick: run }, el("span", { class: "tick" }, on ? icon("check") : null), text);
+  const list = el("div", { class: "items", role: "menu", "aria-label": before + title, hidden: true }, groups.map((g, i) => [i ? el("hr") : null, g.map(item)]));
   const show = (on) => { list.hidden = !on; button.setAttribute("aria-expanded", String(on)); };
   const button = el("button", { "aria-haspopup": "menu", "aria-expanded": "false", onclick: () => { show(list.hidden); if (!list.hidden) list.querySelector("[aria-checked=true]").focus(); } },
-    icon("sort"), el("span", {}, el("span", { class: "dim" }, "Sort: "), title));
+    icon(shape), el("span", {}, el("span", { class: "dim" }, before), title));
   const box = el("div", { class: "menu" }, button, list);
   box.addEventListener("focusout", (e) => { if (!box.contains(e.relatedTarget)) show(false); });
   box.addEventListener("keydown", (e) => { if (!list.hidden) menuKeys(e, list, () => { show(false); button.focus(); }); });
   return box;
+}
+
+const agoUnits = [[31536000, "year"], [2592000, "month"], [604800, "week"], [86400, "day"], [3600, "hour"], [60, "minute"]];
+const ago = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+export function sinceText(t) {
+  const s = Math.max(0, Date.now() / 1000 - t), [n, unit] = agoUnits.find(([u]) => s >= u) || [60, "minute"];
+  return ago.format(-Math.max(1, Math.floor(s / n)), unit);
 }
 
 function menuKeys(e, list, close) {
@@ -416,7 +403,7 @@ function renderMods() {
 
 /* ---------- one mod ---------- */
 
-async function openMod(id, find) {
+export async function openMod(id, find) {
   if (!(await leave())) return;
   state.find = find || null;
   state.presetName = "";
@@ -524,7 +511,10 @@ function renderMod() {
       usable && m.status !== "baked" ? el("button", { class: "main", onclick: save({ bake: true }) }, "Bake this look") : null,
       m.status === "baked" || m.status === "partial" ? el("button", { onclick: save({ bake: false }) }, "Unbake") : null,
       el("button", { onclick: guard(() => api("open", { mod: m.id })) }, "Open folder"),
-      m.url ? el("button", { onclick: guard(() => api("open", { mod: m.id, what: "page" })) }, "Open mod page") : null));
+      m.url ? el("button", { onclick: guard(async () => {
+        const id = /^https:\/\/gamebanana\.com\/mods\/(\d+)/.exec(m.url)?.[1];
+        if (!id) await api("open", { mod: m.id, what: "page" }); else if (await leave()) await openPage(Number(id));
+      }) }, "Open mod page") : null));
 
   const content = el("div", {},
     el("section", {},
@@ -676,7 +666,7 @@ function recordKey(label, mod) {
 
 /* ---------- dialogs ---------- */
 
-function show(small, title, body, footer, done) {
+export function show(small, title, body, footer, done) {
   let result = null;
   const close = (v) => { result = v; dialog.close(); };
   dialog.className = small ? "small" : "";
@@ -762,12 +752,13 @@ function renderConflicts() {
 
 async function renderHistory() {
   const list = await api("history");
+  const parts = (h) => (h.swap ? [h.swap.in && "In: " + h.swap.in, h.swap.out && "Out: " + h.swap.out + " (kept)"].filter(Boolean) : h.files.map((f) => f.path));
   main.replaceChildren(el("div", { class: "page" }, el("h2", {}, "History"),
     el("p", { class: "dim" }, "Every save, newest first. Undoing puts the files back exactly as they were."),
     list.length ? list.map((h) => el("div", { class: "issue" },
       el("h3", {}, h.title), el("p", { class: "dim" }, new Date(h.time).toLocaleString() + (h.undone ? ", undone" : "")),
-      el("details", {}, el("summary", {}, h.files.length === 1 ? "1 file" : h.files.length + " files"),
-        el("div", { class: "items" }, h.files.map((f) => el("div", {}, f.path)))),
+      el("details", {}, el("summary", {}, h.swap ? "Whole mod" : h.files.length === 1 ? "1 file" : h.files.length + " files"),
+        el("div", { class: "items" }, parts(h).map((p) => el("div", {}, p)))),
       h.undone ? null : el("div", { class: "actions" }, el("button", { onclick: guard(() => undo(h)) }, "Undo"))))
       : el("p", { class: "empty" }, "Nothing saved yet. Your changes will show up here.")));
 }
@@ -801,4 +792,4 @@ main.addEventListener("scroll", () => { if (state.view === "mods" && !state.mod)
 window.addEventListener("beforeunload", (e) => { if (state.mod && pending()) e.preventDefault(); });
 document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, .diff")) e.preventDefault(); });
 history.replaceState(place(), "");
-guard(async () => { await load(); await render(); })();
+guard(async () => { await load(); await render(); watch(); })();

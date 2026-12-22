@@ -10,9 +10,12 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/fgxdu00/zzz-mod-configurator/internal/app"
+	"github.com/fgxdu00/zzz-mod-configurator/internal/gamebanana"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/store"
 )
 
@@ -41,13 +44,21 @@ func (s *Server) Listen(addr string) (string, error) {
 	return "http://" + s.host + "/?t=" + s.token, nil
 }
 
+// images is the only other site the window may load something from: pictures of mods.
+func (s *Server) images() string {
+	if s.App.GB.Site != gamebanana.Site {
+		return s.App.GB.Site
+	}
+	return gamebanana.ImageSite
+}
+
 // guard keeps other programs and websites out: the window gets a secret cookie, and
 // changes also need a header that other sites cannot send.
 func (s *Server) guard(next http.Handler) http.Handler {
 	ok := func(v string) bool { return subtle.ConstantTimeCompare([]byte(v), []byte(s.token)) == 1 }
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self' "+s.images()+"; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
@@ -166,6 +177,8 @@ func (s *Server) routes() http.Handler {
 		reply(w, map[string]any{"settings": v, "dataDir": a.Store.Dir}, err)
 	})
 
+	s.browse(mux)
+
 	mux.HandleFunc("POST /api/preview", post(func(in []app.ModChange) (any, error) { return a.Preview(in) }))
 	mux.HandleFunc("POST /api/apply", post(func(in []app.ModChange) (any, error) { return a.Apply(in) }))
 	mux.HandleFunc("POST /api/active", post(func(in struct {
@@ -211,6 +224,26 @@ func (s *Server) routes() http.Handler {
 		v.Sort, v.Reverse = in.Sort, in.Reverse
 		return none{}, a.Store.SaveSettings(v)
 	}))
+	mux.HandleFunc("POST /api/browse", post(func(in struct {
+		Sort      *string
+		HideAdult *bool
+		EnableNew *bool
+	}) (any, error) {
+		v, err := a.Store.Settings()
+		if err != nil {
+			return nil, err
+		}
+		if in.Sort != nil {
+			v.BrowseSort = *in.Sort
+		}
+		if in.HideAdult != nil {
+			v.HideAdult = *in.HideAdult
+		}
+		if in.EnableNew != nil {
+			v.EnableNew = *in.EnableNew
+		}
+		return none{}, a.Store.SaveSettings(v)
+	}))
 	mux.HandleFunc("POST /api/open", post(func(in struct{ Mod, What string }) (any, error) {
 		if in.What == "data" {
 			return none{}, s.Open(a.Store.Dir)
@@ -228,4 +261,45 @@ func (s *Server) routes() http.Handler {
 		return none{}, s.Open(m.Dir())
 	}))
 	return mux
+}
+
+// browse holds everything about finding and installing mods from GameBanana.
+func (s *Server) browse(mux *http.ServeMux) {
+	a := s.App
+	get := func(path string, f func(r *http.Request, num func(string) int) (any, error)) {
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			v, err := f(r, func(k string) int { n, _ := strconv.Atoi(r.URL.Query().Get(k)); return n })
+			if r.Context().Err() == nil { // else the page was left already
+				reply(w, v, err)
+			}
+		})
+	}
+	get("/api/gb/categories", func(r *http.Request, _ func(string) int) (any, error) { return a.Categories(r.Context()) })
+	get("/api/gb/list", func(r *http.Request, num func(string) int) (any, error) {
+		q := r.URL.Query()
+		return a.GB.List(r.Context(), gamebanana.Query{Category: num("cat"), Member: num("member"), Search: q.Get("q"),
+			Sort: q.Get("sort"), Page: num("page"), Fresh: q.Get("fresh") != ""})
+	})
+	get("/api/gb/mod", func(r *http.Request, num func(string) int) (any, error) {
+		return a.GB.Mod(r.Context(), num("id"), r.URL.Query().Get("fresh") != "")
+	})
+	get("/api/gb/comments", func(r *http.Request, num func(string) int) (any, error) {
+		list, more, err := a.GB.Comments(r.Context(), num("id"), num("page"))
+		return map[string]any{"comments": list, "more": more}, err
+	})
+	get("/api/gb/installed", func(r *http.Request, _ func(string) int) (any, error) { return a.InstalledCards(r.Context()) })
+	get("/api/downloads", func(*http.Request, func(string) int) (any, error) { return a.Downloads(), nil })
+
+	mux.HandleFunc("POST /api/install", post(func(in app.InstallRequest) (any, error) { return a.Install(in) }))
+	mux.HandleFunc("POST /api/downloads/drop", post(func(in struct{ ID int }) (any, error) {
+		a.Drop(in.ID)
+		return none{}, nil
+	}))
+	mux.HandleFunc("POST /api/downloads/retry", post(func(in struct{ ID int }) (any, error) { return a.Retry(in.ID) }))
+	mux.HandleFunc("POST /api/web", post(func(in struct{ URL string }) (any, error) {
+		if u, err := url.Parse(in.URL); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return nil, errors.New("only https links can be opened")
+		}
+		return none{}, s.Open(in.URL)
+	}))
 }

@@ -1,10 +1,14 @@
-// Package unpack takes mods out of zip, 7z and rar files without trusting them.
+// Package unpack takes mods out of zip, 7z, rar and tar files without trusting them.
 package unpack
 
 import (
+	"archive/tar"
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"cmp"
+	"compress/bzip2"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +24,7 @@ import (
 
 	"github.com/bodgit/sevenzip"
 	"github.com/nwaples/rardecode/v2"
+	"github.com/ulikunitz/xz"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
@@ -30,7 +35,7 @@ var (
 	ErrNoMod    = errors.New("there is no mod config (.ini) in this file, so the game would not load it")
 	ErrLoader   = errors.New("this file contains a mod loader, not a mod")
 	ErrTooBig   = errors.New("this archive unpacks to more than the app allows")
-	ErrFormat   = errors.New("this file is not a zip, 7z or rar archive")
+	ErrFormat   = errors.New("this file is not an archive the app knows (zip, 7z, rar or tar)")
 )
 
 // Limits stop an archive that would fill the disk.
@@ -139,7 +144,7 @@ func (j *job) archive(p, dir string) error {
 	if err != nil {
 		return err
 	}
-	head := make([]byte, 8)
+	head := make([]byte, 512)
 	n, _ := io.ReadFull(f, head)
 	head = head[:n]
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -152,8 +157,52 @@ func (j *job) archive(p, dir string) error {
 		return j.sevenZip(f, st.Size(), dir)
 	case bytes.HasPrefix(head, []byte("Rar!\x1a\x07")):
 		return j.rar(f, dir)
+	case isTar(head):
+		return j.tar(f, dir)
+	case bytes.HasPrefix(head, []byte("\x1f\x8b")):
+		r, err := gzip.NewReader(f)
+		return j.packed(dir, r, err)
+	case bytes.HasPrefix(head, []byte("BZh")):
+		return j.packed(dir, bzip2.NewReader(f), nil)
+	case bytes.HasPrefix(head, []byte("\xfd7zXZ\x00")):
+		r, err := xz.NewReader(f)
+		return j.packed(dir, r, err)
 	}
 	return ErrFormat
+}
+
+func isTar(head []byte) bool { return len(head) >= 262 && string(head[257:262]) == "ustar" }
+
+// packed reads a tar inside gzip, bzip2 or xz.
+func (j *job) packed(dir string, r io.Reader, err error) error {
+	if err != nil {
+		return problem(err)
+	}
+	in := bufio.NewReaderSize(r, 64<<10)
+	if head, _ := in.Peek(512); !isTar(head) {
+		return ErrFormat
+	}
+	return j.tar(in, dir)
+}
+
+// tar is what some authors upload under the name .zip.
+func (j *job) tar(in io.Reader, dir string) error {
+	r := tar.NewReader(in)
+	for {
+		e, err := r.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return problem(err)
+		}
+		mode := e.FileInfo().Mode()
+		err = j.write(dir, entry{name: decode(e.Name), size: e.Size, dir: mode.IsDir(), odd: odd(mode) || e.Typeflag == tar.TypeLink, when: e.ModTime,
+			open: func() (io.ReadCloser, error) { return io.NopCloser(r), nil }})
+		if err != nil {
+			return err
+		}
+	}
 }
 
 func (j *job) zip(f *os.File, size int64, dir string) error {
@@ -346,8 +395,10 @@ var programs = strings.Fields(".exe .dll .com .scr .pif .cpl .sys .msi .msp .bat
 
 func risky(name string) bool { return slices.Contains(programs, ext(name)) }
 
-func isINI(n string) bool     { return ext(n) == ".ini" }
-func isArchive(n string) bool { return slices.Contains([]string{".zip", ".7z", ".rar"}, ext(n)) }
+func isINI(n string) bool { return ext(n) == ".ini" }
+func isArchive(n string) bool {
+	return slices.Contains([]string{".zip", ".7z", ".rar", ".tar", ".tgz"}, ext(n))
+}
 
 func find(dir string, want func(string) bool) []string {
 	out := []string{}

@@ -1,8 +1,10 @@
 package unpack
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"os"
@@ -127,5 +129,34 @@ func TestSeveralArchives(t *testing.T) {
 	_, err := Mod(context.Background(), []Archive{{core, "core"}, {assets, "assets"}, {core, "core"}}, dir, nil)
 	if want := []string{"assets/tex/a.dds", "assets/tex2/b.dds", "core/a.ini", "core (2)/a.ini"}; err != nil || !slices.Equal(files(dir), want) {
 		t.Error(files(dir), err)
+	}
+}
+
+func TestTarUnderAnotherName(t *testing.T) {
+	var plain, packed bytes.Buffer
+	w := tar.NewWriter(&plain)
+	for _, h := range []tar.Header{{Name: "Coat/", Typeflag: tar.TypeDir}, {Name: "Coat/a.ini", Size: 1}, {Name: "Coat/../../b.dds", Size: 1}, {Name: "Coat/run.exe", Size: 1},
+		{Name: "Coat/link.ini", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}, {Name: "Coat/hard.ini", Typeflag: tar.TypeLink, Linkname: "Coat/a.ini"}} {
+		h.Mode, h.Format = 0o644, tar.FormatGNU
+		if err := w.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte("x")[:h.Size])
+	}
+	w.Close()
+	z := gzip.NewWriter(&packed)
+	z.Write(plain.Bytes())
+	z.Close()
+	for _, b := range [][]byte{plain.Bytes(), packed.Bytes()} {
+		p, dir := filepath.Join(t.TempDir(), "coat.zip"), t.TempDir()
+		os.WriteFile(p, b, 0o644)
+		r, err := Mod(context.Background(), []Archive{{Path: p}}, dir, nil)
+		if want := []string{"a.ini", "b.dds"}; err != nil || !slices.Equal(files(dir), want) || len(r.LeftOut) != 1 {
+			t.Error(files(dir), r, err)
+		}
+		os.WriteFile(p, b[:len(b)/3], 0o644)
+		if _, err := Mod(context.Background(), []Archive{{Path: p}}, t.TempDir(), nil); err == nil {
+			t.Error("half an archive was taken")
+		}
 	}
 }

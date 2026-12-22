@@ -272,9 +272,9 @@ legend { padding: 0; font-weight: 600; margin-bottom: 4px; }
 .choice > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
 input[type=radio] { accent-color: var(--accent); width: 17px; height: 17px; margin: 1px 0 0; flex: none; }
 
-#downloads { padding: 4px 12px 8px; display: grid; gap: 10px; max-height: 40vh; overflow: auto; flex: none; }
+#downloads { padding: 4px 12px 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-height: 40vh; overflow: hidden auto; flex: none; }
 .dl .line { display: flex; align-items: center; gap: 6px; }
-.dl .cat { flex: 1; }
+.dl .cat { flex: 1; min-width: 0; }
 .pane .dl button { width: auto; padding: 3px; }
 .pane .dl .again { padding: 3px 10px; margin-top: 6px; background: var(--raise); }
 .dl .icon { width: 15px; height: 15px; }
@@ -300,3 +300,4 @@ progress::-webkit-progress-value { background: var(--accent); transition: width 
 .foot .bin + button { margin-left: 0; }
 .foot:has(.bin) { gap: 6px; }
 .foot .bin + button { padding-inline: 10px; }
+.dl .info::first-letter { text-transform: uppercase; }

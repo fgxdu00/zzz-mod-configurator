@@ -16,9 +16,15 @@ import (
 
 var ErrNoFile = errors.New("this file is missing on GameBanana's server. Try another file, or ask the author")
 
+// ErrFiles is common: the files are on other servers than the site, and those have their own breaks.
+var ErrFiles = errors.New("GameBanana's file server is not answering. This is usually over in a few minutes, so try again later")
+
 var ErrChecksum = errors.New("the download arrived damaged. Try again")
 
-const stall = 30 * time.Second // without any data
+const (
+	stall     = 30 * time.Second // without any data
+	fileTries = 6                // about 20 seconds
+)
 
 // trusted allows only the site itself, so a changed answer cannot send the app elsewhere.
 func (c *Client) trusted(address string) bool {
@@ -57,7 +63,7 @@ func (c *Client) Download(ctx context.Context, f File, path string, progress fun
 		now, _ := out.Seek(0, io.SeekEnd)
 		if err == nil {
 			if f.Size > 0 && now != f.Size {
-				err = ErrOffline
+				err = ErrFiles
 			} else if err = check(out, f.MD5); err == nil {
 				return nil
 			}
@@ -72,7 +78,7 @@ func (c *Client) Download(ctx context.Context, f File, path string, progress fun
 		}
 		if now > got && !errors.Is(err, ErrChecksum) {
 			idle, pause = 0, c.Pause
-		} else if idle++; idle >= tries {
+		} else if idle++; idle >= fileTries {
 			return err
 		}
 		if sleep(ctx, pause) != nil {
@@ -93,7 +99,7 @@ func (c *Client) part(ctx context.Context, f File, out *os.File, got int64, prog
 	}
 	res, err := c.Do(ctx, f.URL, head)
 	if err != nil {
-		return ErrOffline
+		return ErrFiles
 	}
 	defer res.Body.Close()
 	if !c.trusted(res.Request.URL.String()) {
@@ -138,7 +144,7 @@ func (c *Client) part(ctx context.Context, f File, out *os.File, got int64, prog
 			return nil
 		}
 		if err != nil {
-			return ErrOffline
+			return ErrFiles
 		}
 	}
 }

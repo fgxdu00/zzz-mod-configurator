@@ -519,6 +519,8 @@ async function startInstall(id, fileID, known) {
 
 /* ---------- downloads in the left pane ---------- */
 
+const failedFor = 30000; // a failed install goes away by itself, but not under the mouse or while you are in another window
+
 let watching = false;
 const told = new Set();
 export async function watch() {
@@ -566,7 +568,14 @@ function draw(ds) {
       const fresh = el("div", { class: "dl", "data-id": id, "data-state": d.state },
         el("div", { class: "line" }, el("span", { class: "cat", title: d.name }, d.name), el("button", { "aria-label": (d.state === "failed" ? "Close " : "Cancel ") + d.name, title: d.state === "failed" ? "Close" : "Cancel", onclick: drop }, icon("off"))),
         d.state === "failed" ? null : el("progress", { max: 1, "aria-label": d.name }), el("div", { class: "dim info" }),
-        d.state === "failed" ? el("button", { class: "again", onclick: guard(async () => { await api("downloads/retry", { id: d.id }); watch(); }) }, "Try again") : null);
+        d.state === "failed" ? el("div", { class: "line" }, el("button", { class: "again", onclick: guard(async () => { await api("downloads/retry", { id: d.id }); watch(); }) }, "Try again"), el("button", { class: "again", onclick: drop }, "Dismiss")) : null);
+      if (d.state === "failed") {
+        let timer;
+        const wait = () => { clearTimeout(timer); timer = setTimeout(() => { if (!fresh.isConnected) return; if (document.hasFocus()) drop(); else wait(); }, failedFor); };
+        fresh.addEventListener("pointerenter", () => clearTimeout(timer));
+        fresh.addEventListener("pointerleave", wait);
+        wait();
+      }
       if (n) n.replaceWith(fresh); else box.append(fresh);
       n = fresh;
     }

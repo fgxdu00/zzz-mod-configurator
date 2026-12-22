@@ -6,7 +6,7 @@ It never deletes any part of a mod.
 ## What it does
 
 - **Browse** GameBanana: search, categories, sorting, pictures, description and comments. Install a mod or
-  one of its files with a click (zip, 7z and rar) or put several files together into one mod, see which mods you have and which have an update.
+  one of its files with a click (zip, 7z, rar and tar) or put several files together into one mod, see which mods you have and which have an update.
   Filter by kind (skins, UI, other), character, adult mods, and mods you do not have yet.
 - **Remove** a mod, on its card, its page, in the right-click menu or in Browse. It leaves the mods folder; History can bring it back.
 - **Enable or disable** mods, with a switch on every mod.

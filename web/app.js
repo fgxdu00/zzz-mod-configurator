@@ -71,6 +71,17 @@ async function sync() {
 setInterval(sync, 3000);
 addEventListener("focus", sync);
 
+/* ---------- a new version of the app ---------- */
+
+async function checkUpdate() {
+  try { $("#update").hidden = !(await api("update")).ready; } catch { /* the app is closing */ }
+}
+checkUpdate();
+setInterval(checkUpdate, 5000);
+$("#update").addEventListener("click", guard(async () => {
+  if (await leave()) await api("update", {});
+}));
+
 /* ---------- back and forward ---------- */
 
 // Every page is a step in the window's own history, so the mouse's side buttons work.

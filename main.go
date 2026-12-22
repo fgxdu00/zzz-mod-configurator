@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"time"
 
 	"github.com/fgxdu00/zzz-mod-configurator/internal/app"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/server"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/store"
+	"github.com/fgxdu00/zzz-mod-configurator/internal/update"
 )
 
 //go:embed web
@@ -28,28 +31,43 @@ func main() {
 	headless := flag.Bool("no-window", false, "print the address instead of opening a window")
 	flag.Parse()
 
-	if err := run(*mods, *data, *addr, *site, *headless); err != nil {
+	place, err := place() // before an update renames this file
+	if err == nil {
+		var again bool
+		if again, err = run(place, *mods, *data, *addr, *site, *headless); err == nil && again {
+			err = restart(place.Target)
+		}
+	}
+	if err != nil {
 		fail(err)
 		os.Exit(1)
 	}
 }
 
-func run(mods, data, addr, site string, headless bool) error {
+// run shows the app until it is closed. It returns true when a new version took its place
+// and should be started.
+func run(place update.Place, mods, data, addr, site string, headless bool) (again bool, err error) {
 	if data == "" {
-		var err error
 		if data, err = dataDir(); err != nil {
-			return err
+			return false, err
 		}
 	}
 	st, err := store.Open(data)
 	if err != nil {
-		return fmt.Errorf("the data folder %s cannot be used: %w", data, err)
+		return false, fmt.Errorf("the data folder %s cannot be used: %w", data, err)
 	}
 	release, err := single(data)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer release()
+	if place.Ready() && place.Apply() == nil { // else this version still works
+		return true, nil
+	}
+	if os.Getenv(restarted) != "" {
+		waitForWindow(data)
+	}
+	go place.Clean()
 	removeOldCopies()
 	a := app.New(st)
 	if site != "" {
@@ -57,30 +75,70 @@ func run(mods, data, addr, site string, headless bool) error {
 	}
 	if mods != "" {
 		if err := a.SetFolder(mods); err != nil {
-			return err
+			return false, err
 		}
 	}
 	a.Recover()
 	ui, err := fs.Sub(web, "web")
 	if err != nil {
-		return err
+		return false, err
 	}
-	s := &server.Server{App: a, UI: ui, Open: openTarget}
+	quit := make(chan struct{})
+	s := &server.Server{App: a, UI: ui, Open: openTarget, Update: place, Quit: func() { close(quit) }}
 	url, err := s.Listen(addr)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if headless {
 		fmt.Println(url)
-		select {}
+		<-quit
+		return true, nil
 	}
-	return window(url, data)
+	err = window(url, data, quit)
+	select {
+	case <-quit:
+		return true, err
+	default:
+		return false, err
+	}
+}
+
+// restarted is set for a new version that the old one starts.
+const restarted = "ZMC_RESTARTED"
+
+// place finds the file that an update replaces: this app, or the main file next to a copy.
+func place() (update.Place, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return update.Place{}, err
+	}
+	if reCopy.MatchString(filepath.Base(exe)) {
+		exe = filepath.Join(filepath.Dir(exe), appName+".exe")
+	}
+	return update.At(exe), nil
+}
+
+func restart(exe string) error {
+	cmd := exec.Command(exe, os.Args[1:]...)
+	cmd.Env = append(os.Environ(), restarted+"=1")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Start()
+}
+
+// waitForWindow lets the old version's window close, because two versions cannot share its files.
+func waitForWindow(data string) {
+	for range 50 {
+		if _, err := os.Stat(filepath.Join(data, "webview", "EBWebView", "lockfile")); err != nil {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 var reCopy = regexp.MustCompile(`^` + appName + ` \d+(\.\d+)+\.exe$`)
 
 // removeOldCopies deletes copies of this app such as "ZZZ Mod Configurator 1.3.exe" next to
-// the main file. An update is saved under such a name while the app is open.
+// the main file. Updates were saved under such names before version 1.8.1.
 func removeOldCopies() {
 	exe, err := os.Executable()
 	if err != nil || filepath.Base(exe) != appName+".exe" {

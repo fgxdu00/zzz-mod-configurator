@@ -85,7 +85,34 @@ jobs:
           $browse = Page | Where-Object { $_.Current.Name -eq "Browse" } | Select-Object -First 1
           $browse.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
           Await "Browse mods"
-          Stop-Process $p
+          # A new version arrives while the app is open: the app takes its place and starts it.
+          $exe = "dist\ZZZ Mod Configurator.exe"; $was = (Get-FileHash $exe).Hash
+          New-Item -ItemType Directory -Force "dist\data\update" | Out-Null
+          go build -trimpath -ldflags "-s -w -H windowsgui" -o "$env:RUNNER_TEMP\new.exe" .
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\new.exe", [IO.File]::ReadAllBytes("$env:RUNNER_TEMP\new.exe") + [byte[]](1, 2, 3))
+          $new = (Get-FileHash "$env:RUNNER_TEMP\new.exe").Hash
+          Copy-Item "$env:RUNNER_TEMP\new.exe" "dist\data\update\ZZZ Mod Configurator.exe"
+          Await "Restart to update"
+          $go = Page | Where-Object { $_.Current.Name -eq "Restart to update" } | Select-Object -First 1
+          $go.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+          if (-not $p.WaitForExit(20000)) { throw "the old version did not close" }
+          Start-Sleep 15
+          $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue)
+          if ($q.Count -ne 1) { throw "$($q.Count) copies are running after the update" }
+          if (-not $q[0].MainWindowHandle -or $q[0].MainWindowTitle -ne "ZZZ Mod Configurator") { throw "the new version has no window: '$($q[0].MainWindowTitle)'" }
+          if ((Get-FileHash $exe).Hash -ne $new -or $new -eq $was) { throw "the app file was not replaced" }
+          if (Get-ChildItem "dist\data\update") { throw "files are left in the update folder" }
+          # One that arrives while the app is closed is taken at the next start.
+          Stop-Process $q[0]; Start-Sleep 4
+          go build -trimpath -ldflags "-s -w -H windowsgui" -o "dist\data\update\ZZZ Mod Configurator.exe" .
+          $p = Start-Process $exe -ArgumentList "-mods", "`"$mods`"", "-data", "`"$env:RUNNER_TEMP\data`"" -PassThru
+          Start-Sleep 15
+          $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue)
+          if ($q.Count -ne 1 -or -not $q[0].MainWindowHandle) { throw "the update at the start did not open a window" }
+          if ((Get-FileHash $exe).Hash -eq $new) { throw "the update at the start was not taken" }
+          Stop-Process $q[0]; Start-Sleep 2
+          if (@(Get-ChildItem "dist" -Filter *.exe).Count -ne 1) { throw "more than one app file" }
+          Remove-Item "dist\data" -Recurse
           if (Test-Path "dist\ZZZ Mod Configurator 1.3.exe") { throw "the old copy is still there" }
           if (-not (Test-Path "dist\ZZZ Mod Configurator notes.txt")) { throw "a wrong file was deleted" }
           Remove-Item "dist\ZZZ Mod Configurator notes.txt"

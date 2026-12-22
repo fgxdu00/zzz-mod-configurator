@@ -34,6 +34,11 @@ You see every changed line before it is saved. After saving, press F10 in game.
 Open `ZZZ Mod Configurator.exe`. In Settings, paste the path of the mod manager or of the `Mods` folder.
 The window needs Microsoft Edge WebView2, which is part of Windows 11. Without it the app opens in the browser.
 
+## Update
+
+Put the new `ZZZ Mod Configurator.exe` into `data\update`, also while the app is open. The app then shows
+**Restart to update**, or takes the new version at its next start. There is always one app file.
+
 ## What it writes
 
 - Inside the mods folder: only `.ini` files of mods, and only after you press Save. An original line stays in
@@ -71,4 +76,5 @@ To also test on copies of real mods: `ZMC_LAB=<folder with copies> go test ./int
 | `internal/store` | settings, presets, history |
 | `internal/gamebanana` | reads GameBanana, downloads files |
 | `internal/unpack` | takes mods out of archives safely |
+| `internal/update` | puts a new version in place of the old one |
 | `internal/server`, `web` | the window |

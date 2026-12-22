@@ -51,7 +51,8 @@ func openTarget(target string) error {
 	return windows.ShellExecute(0, verb, t, nil, nil, windows.SW_SHOWNORMAL)
 }
 
-func window(url, data string) error {
+// window shows the app until its window is closed or quit is closed.
+func window(url, data string, quit <-chan struct{}) error {
 	profile, err := filepath.Abs(data)
 	if err != nil {
 		return err
@@ -64,12 +65,16 @@ func window(url, data string) error {
 		},
 	})
 	if w == nil {
-		return browser(url)
+		return browser(url, quit)
 	}
 	defer w.Destroy()
 	darkTitle(uintptr(w.Window()))
 	w.SetSize(900, 600, webview2.HintMin)
 	w.Navigate(url)
+	go func() {
+		<-quit
+		w.Dispatch(w.Terminate)
+	}()
 	w.Run()
 	return nil
 }
@@ -83,12 +88,20 @@ func darkTitle(hwnd uintptr) {
 }
 
 // browser is used on the rare PC without Microsoft's WebView2 component.
-func browser(url string) error {
+func browser(url string, quit <-chan struct{}) error {
 	cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	message("The app is open in your browser, because this PC has no WebView2.\n\nPress OK when you are done to close it.", windows.MB_ICONINFORMATION)
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		message("The app is open in your browser, because this PC has no WebView2.\n\nPress OK when you are done to close it.", windows.MB_ICONINFORMATION)
+	}()
+	select {
+	case <-closed:
+	case <-quit:
+	}
 	return nil
 }

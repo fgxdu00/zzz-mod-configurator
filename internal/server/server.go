@@ -20,14 +20,19 @@ import (
 	"github.com/fgxdu00/zzz-mod-configurator/internal/gamebanana"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/library"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/store"
+	"github.com/fgxdu00/zzz-mod-configurator/internal/update"
 )
 
 const cookie = "zmc"
 
 type Server struct {
-	App   *app.App
-	UI    fs.FS
-	Open  func(target string) error // opens a folder or an https address
+	App  *app.App
+	UI   fs.FS
+	Open func(target string) error // opens a folder or an https address
+	// Update is where a new version of the app arrives. Quit ends this one and starts it.
+	Update update.Place
+	Quit   func()
+
 	token string
 	host  string
 }
@@ -195,6 +200,18 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		v, err := a.Store.Settings()
 		reply(w, map[string]any{"settings": v, "dataDir": a.Store.Dir}, err)
+	})
+
+	mux.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]bool{"ready": s.Update.Ready()}, nil)
+	})
+	mux.HandleFunc("POST /api/update", func(w http.ResponseWriter, r *http.Request) {
+		err := a.Stop(s.Update.Apply)
+		reply(w, none{}, err)
+		if err == nil {
+			http.NewResponseController(w).Flush()
+			s.Quit()
+		}
 	})
 
 	s.browse(mux)

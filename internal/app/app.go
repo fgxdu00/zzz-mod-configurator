@@ -138,6 +138,22 @@ func (a *App) Version() (string, error) {
 	return library.Version(set.ModsDir), nil
 }
 
+// Stop runs f when nothing is being saved or installed. If f succeeds, the app is about to
+// close, and no change can start any more.
+func (a *App) Stop(f func() error) error {
+	for _, d := range a.Downloads() {
+		if d.State != "failed" && d.State != "done" {
+			return errors.New("a mod is being installed. Try again when it is ready")
+		}
+	}
+	a.mu.Lock()
+	err := f()
+	if err != nil {
+		a.mu.Unlock()
+	}
+	return err
+}
+
 func (a *App) Mod(id string) *library.Mod {
 	a.mu.Lock()
 	defer a.mu.Unlock()

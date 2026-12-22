@@ -67,6 +67,7 @@ func New() *Client {
 	one := t.Clone()
 	one.ForceAttemptHTTP2, one.Protocols = false, new(http.Protocols)
 	one.Protocols.SetHTTP1(true)
+	one.TLSClientConfig, one.TLSNextProto = nil, nil // the copy would still offer HTTP/2 to the server
 	return &Client{Site: Site, HTTP: &http.Client{Transport: t}, Files: &http.Client{Transport: one}, Piece: 4 << 20, Pause: 600 * time.Millisecond, slots: make(chan struct{}, 4), cache: map[string]*answer{}, gone: map[int]bool{}}
 }
 

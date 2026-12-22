@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/md5"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -90,6 +92,44 @@ func TestManyConnections(t *testing.T) {
 				t.Error("connections:", m, "parts:", parts.Load(), "redirects:", redirects.Load())
 			}
 		})
+	}
+}
+
+// GameBanana offers HTTP/2, which the parts of a file must not use.
+func TestManyConnectionsOverTLS(t *testing.T) {
+	data := bytes.Repeat([]byte("abc"), 1<<18)
+	var most, now, other atomic.Int32
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n := now.Add(1); n > most.Load() {
+			most.Store(n)
+		}
+		defer now.Add(-1)
+		if r.ProtoMajor != 1 {
+			other.Add(1)
+		}
+		time.Sleep(5 * time.Millisecond)
+		http.ServeContent(w, r, "a.zip", time.Time{}, bytes.NewReader(data))
+	}))
+	s.EnableHTTP2 = true
+	s.StartTLS()
+	t.Cleanup(s.Close)
+	http.DefaultTransport.(*http.Transport).Clone() // sets up HTTP/2 there, as in the app
+	c := New()
+	c.Site, c.Pause, c.Piece = s.URL, time.Millisecond, 64<<10
+	roots := s.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	for _, h := range []*http.Client{c.HTTP, c.Files} {
+		tr := h.Transport.(*http.Transport)
+		if tr.TLSClientConfig == nil {
+			tr.TLSClientConfig = &tls.Config{}
+		}
+		tr.TLSClientConfig.RootCAs = roots
+	}
+	path := filepath.Join(t.TempDir(), "1.part")
+	if err := c.Download(t.Context(), File{URL: s.URL + "/dl/1", Size: int64(len(data))}, path, 4, func(int64, int64) {}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); !bytes.Equal(b, data) || most.Load() < 2 || other.Load() != 0 {
+		t.Error("connections:", most.Load(), "requests over HTTP/2:", other.Load())
 	}
 }
 

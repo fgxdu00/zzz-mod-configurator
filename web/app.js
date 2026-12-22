@@ -935,7 +935,7 @@ async function renderHistory() {
 
 function downloadSettings(s) {
   const count = el("select", { "aria-label": "Max connections", disabled: Boolean(s.oneConnection), onchange: guard(() => api("connections", { count: Number(count.value) })) },
-    [1, 2, 3, 4, 5, 6, 7, 8].map((n) => el("option", { value: String(n), selected: n === (s.connections || 4) }, String(n))));
+    [1, 2, 3, 4, 5, 6, 7, 8].map((n) => el("option", { value: String(n), selected: n === (s.connections || 8) }, String(n))));
   return el("div", { class: "setting" }, el("h3", {}, "Downloads"),
     el("label", { class: "check" }, el("input", {
       type: "checkbox", checked: !s.oneConnection,

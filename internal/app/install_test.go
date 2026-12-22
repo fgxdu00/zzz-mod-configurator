@@ -137,7 +137,7 @@ func gone(p ...string) bool { _, err := os.Stat(filepath.Join(p...)); return os.
 func TestInstall(t *testing.T) {
 	a, s, mods := shop(t)
 	s.cut.Store(2) // the connection breaks twice
-	r := InstallRequest{Mod: 77, File: 700, Name: "Coat: Red / Blue?", Category: "Anna"}
+	r := InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat: Red / Blue?", Category: "Anna"}
 	d := finish(t, a, r)
 	if d.State != "done" || d.Name != "Coat - Red - Blue" || d.Category != "anna" || len(d.LeftOut) != 1 || s.resumed.Load() != 2 {
 		t.Fatalf("%+v, resumed %d", d, s.resumed.Load())
@@ -162,7 +162,7 @@ func TestInstall(t *testing.T) {
 
 func TestUpdateAndUndo(t *testing.T) {
 	a, s, mods := shop(t)
-	first := finish(t, a, InstallRequest{Mod: 77, File: 700, Name: "Coat", Category: "Anna", On: true})
+	first := finish(t, a, InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "Anna", On: true})
 	dir := filepath.Join(mods, "anna", "Coat")
 	yes := true
 	m := a.Mod(first.Key)
@@ -174,7 +174,7 @@ func TestUpdateAndUndo(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "preview.jpg"), []byte("my picture"), 0o644)
 
 	s.set(map[string]string{"coat.ini": jacket + "; new\n", "tex/b.dds": "two"})
-	d := finish(t, a, InstallRequest{Mod: 77, File: 700, Name: "x", Category: "y", Replace: m.ID})
+	d := finish(t, a, InstallRequest{Mod: 77, Files: []int{700}, Name: "x", Category: "y", Replace: m.ID})
 	if d.State != "done" || d.Key != first.Key || !d.On {
 		t.Fatalf("%+v", d)
 	}
@@ -214,7 +214,7 @@ func TestUpdateAndUndo(t *testing.T) {
 
 func TestInstallProblems(t *testing.T) {
 	a, s, mods := shop(t)
-	r := InstallRequest{Mod: 77, File: 700, Name: "Coat", Category: "Anna"}
+	r := InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "Anna"}
 	empty := func(what string) {
 		t.Helper()
 		if es, _ := os.ReadDir(filepath.Join(mods, "anna")); len(es) != 0 {
@@ -232,11 +232,11 @@ func TestInstallProblems(t *testing.T) {
 		t.Errorf("virus: %+v", d)
 	}
 	s.unsafe = ""
-	r.File = 701
+	r.Files = []int{701}
 	if d := finish(t, a, r); !strings.Contains(d.Error, "took this file down") {
 		t.Errorf("file gone: %+v", d)
 	}
-	r.File, r.Mod = 700, 78
+	r.Files, r.Mod = []int{700}, 78
 	if d := finish(t, a, r); d.Error != gamebanana.ErrGone.Error() {
 		t.Errorf("mod gone: %+v", d)
 	}
@@ -257,10 +257,10 @@ func TestInstallProblems(t *testing.T) {
 	}
 	empty("cancel")
 	for _, name := range []string{"", "..", "/", "???"} {
-		if _, err := a.Install(InstallRequest{Mod: 77, File: 700, Name: name, Category: "Anna"}); err == nil {
+		if _, err := a.Install(InstallRequest{Mod: 77, Files: []int{700}, Name: name, Category: "Anna"}); err == nil {
 			t.Errorf("name %q", name)
 		}
-		if _, err := a.Install(InstallRequest{Mod: 77, File: 700, Name: "x", Category: name}); err == nil && name != "/" && name != "???" {
+		if _, err := a.Install(InstallRequest{Mod: 77, Files: []int{700}, Name: "x", Category: name}); err == nil && name != "/" && name != "???" {
 			t.Errorf("category %q", name)
 		}
 	}
@@ -272,9 +272,9 @@ func TestInstallProblems(t *testing.T) {
 
 func TestRecover(t *testing.T) {
 	a, s, mods := shop(t)
-	first := finish(t, a, InstallRequest{Mod: 77, File: 700, Name: "Coat", Category: "Anna", On: true})
+	first := finish(t, a, InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "Anna", On: true})
 	s.set(map[string]string{"coat.ini": jacket})
-	d := finish(t, a, InstallRequest{Mod: 77, File: 700, Name: "Coat", Category: "Anna", Replace: first.Key})
+	d := finish(t, a, InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "Anna", Replace: first.Key})
 	e, _ := a.Store.Entry(d.Entry)
 	kept := filepath.Join(a.Store.Dir, filepath.FromSlash(e.Swap.Kept))
 	parked := filepath.Join(mods, "anna", "DISABLED_zmc-"+filepath.Base(kept))

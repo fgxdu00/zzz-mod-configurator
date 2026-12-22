@@ -2,6 +2,7 @@
 package gamebanana
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +44,8 @@ type Client struct {
 	slots  chan struct{}
 	mu     sync.Mutex
 	cache  map[string]*answer
-	paused time.Time // the site asked us to wait until then
+	gone   map[int]bool // mods that no longer exist
+	paused time.Time    // the site asked us to wait until then
 }
 
 type answer struct {
@@ -57,7 +61,7 @@ func New() *Client {
 	t.TLSHandshakeTimeout = 10 * time.Second
 	t.ResponseHeaderTimeout = 20 * time.Second
 	t.MaxIdleConnsPerHost = 8
-	return &Client{Site: Site, HTTP: &http.Client{Transport: t}, Pause: 600 * time.Millisecond, slots: make(chan struct{}, 4), cache: map[string]*answer{}}
+	return &Client{Site: Site, HTTP: &http.Client{Transport: t}, Pause: 600 * time.Millisecond, slots: make(chan struct{}, 4), cache: map[string]*answer{}, gone: map[int]bool{}}
 }
 
 // get returns the JSON at path. Equal requests at the same time share one download, recent
@@ -190,20 +194,32 @@ func (c *Client) once(ctx context.Context, path string) (body []byte, again bool
 		return nil, true, ErrBusy
 	case res.StatusCode >= 500:
 		return nil, true, ErrBusy
+	case err == nil && refused(body) != nil:
+		return nil, false, refused(body)
 	case res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusGone:
 		return nil, false, ErrGone
 	case err != nil:
 		return nil, true, ErrOffline
 	case res.StatusCode != http.StatusOK || !json.Valid(body): // an empty answer, or a page that checks for robots
-		var problem struct {
-			ErrorCode string `json:"_sErrorCode"`
-		}
-		if json.Unmarshal(body, &problem) == nil && problem.ErrorCode != "" {
-			return nil, false, ErrGone
-		}
 		return nil, true, ErrBusy
 	}
 	return body, false, nil
+}
+
+// A refusal is an error message from the site itself, for example about a mod that was deleted.
+type refusal struct{ body string }
+
+func (r *refusal) Error() string { return ErrGone.Error() }
+func (r *refusal) Unwrap() error { return ErrGone }
+
+func refused(body []byte) error {
+	var v struct {
+		Code string `json:"_sErrorCode"`
+	}
+	if lenient(body, &v) == nil && v.Code != "" {
+		return &refusal{string(body)}
+	}
+	return nil
 }
 
 // Do sends one plain GET request. The caller closes the body.
@@ -234,6 +250,8 @@ type Page struct {
 	Mods  []Card `json:"mods"`
 	Total int    `json:"total"`
 	More  bool   `json:"more"`
+
+	Similar bool `json:"similar"` // nothing matches exactly, so these are close ones
 }
 
 type Card struct {
@@ -241,6 +259,7 @@ type Card struct {
 	Name      string `json:"name"`
 	Author    string `json:"author"`
 	Category  string `json:"category"`
+	Folder    string `json:"folder"` // where the mod manager would put it
 	Image     string `json:"image"`
 	Added     int64  `json:"added"`
 	Updated   int64  `json:"updated"`
@@ -252,11 +271,112 @@ type Card struct {
 }
 
 var sorts = map[string]string{
-	"updated": "Generic_LatestUpdated", "new": "Generic_Newest", "downloads": "Generic_MostDownloaded",
+	"updated": "Generic_NewAndUpdated", "new": "Generic_Newest", "downloads": "Generic_MostDownloaded",
 	"likes": "Generic_MostLiked", "views": "Generic_MostViewed",
 }
 
+// List returns one page of mods. The site only finds a text as a whole and only in names, so
+// several words are looked up one by one here.
 func (c *Client) List(ctx context.Context, q Query) (*Page, error) {
+	q.Search = strings.Join(strings.Fields(strings.ReplaceAll(q.Search, ",", " ")), " ")
+	if strings.Contains(q.Search, " ") {
+		return c.words(ctx, q)
+	}
+	p, err := c.page(ctx, q)
+	if err == nil && len(p.Mods) == 0 && q.Search != "" && q.Page <= 1 && q.Category == 0 && q.Member == 0 {
+		return c.search(ctx, q)
+	}
+	return p, err
+}
+
+const wordPages = 6
+
+// words finds the mods that have every word in their name, character or author.
+func (c *Client) words(ctx context.Context, q Query) (*Page, error) {
+	words := strings.Fields(strings.ToLower(q.Search))
+	if len(words) > 5 {
+		words = words[:5]
+	}
+	out, seen := &Page{Mods: []Card{}}, map[int]bool{}
+	pages := make([][wordPages]*Page, len(words))
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var problem error
+	load := func(w, n int) *Page {
+		one := q
+		one.Search, one.Page = words[w], n+1
+		p, err := c.page(ctx, one)
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			problem = err
+			return nil
+		}
+		pages[w][n] = p
+		return p
+	}
+	for w := range words {
+		wg.Go(func() {
+			first := load(w, 0)
+			if first == nil {
+				return
+			}
+			for n := 1; n < min(wordPages, (first.Total+perPage-1)/perPage); n++ {
+				wg.Go(func() { load(w, n) })
+			}
+		})
+	}
+	wg.Wait()
+	if problem != nil {
+		return nil, problem
+	}
+	for _, list := range pages {
+		for _, p := range list {
+			if p == nil {
+				continue
+			}
+			for _, m := range p.Mods {
+				text := strings.ToLower(m.Name + " " + m.Category + " " + m.Author)
+				if !seen[m.ID] && !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
+					seen[m.ID] = true
+					out.Mods = append(out.Mods, m)
+				}
+			}
+		}
+	}
+	if len(out.Mods) == 0 && q.Category == 0 && q.Member == 0 {
+		return c.search(ctx, q)
+	}
+	rank := func(m Card) int64 {
+		switch q.Sort {
+		case "new":
+			return m.Added
+		case "likes":
+			return int64(m.Likes)
+		case "views", "downloads": // lists have no download numbers
+			return int64(m.Views)
+		}
+		return m.Updated
+	}
+	slices.SortStableFunc(out.Mods, func(a, b Card) int { return cmp.Compare(rank(b), rank(a)) })
+	out.Total = len(out.Mods)
+	return out, nil
+}
+
+// search uses the site's own search, which also looks into descriptions and forgives typing errors.
+func (c *Client) search(ctx context.Context, q Query) (*Page, error) {
+	v := url.Values{"_sModelName": {"Mod"}, "_sOrder": {"best_match"}, "_idGameRow": {strconv.Itoa(GameID)}, "_sSearchString": {q.Search}, "_nPage": {"1"}, "_nPerpage": {"15"}}
+	p, err := c.records(ctx, "/apiv11/Util/Search/Results?"+v.Encode(), q.Fresh)
+	if errors.Is(err, ErrGone) {
+		return &Page{Mods: []Card{}}, nil // the text is too short
+	}
+	if err == nil {
+		p = &Page{Mods: p.Mods, Total: len(p.Mods), Similar: true}
+	}
+	return p, err
+}
+
+func (c *Client) page(ctx context.Context, q Query) (*Page, error) {
 	v := url.Values{}
 	v.Set("_nPerpage", strconv.Itoa(perPage))
 	v.Set("_nPage", strconv.Itoa(max(q.Page, 1)))
@@ -267,13 +387,17 @@ func (c *Client) List(ctx context.Context, q Query) (*Page, error) {
 	if q.Member > 0 {
 		v.Set("_aFilters[Generic_Submitter]", strconv.Itoa(q.Member))
 	}
-	if s := strings.Join(strings.Fields(strings.ReplaceAll(q.Search, ",", " ")), " "); s != "" {
-		v.Set("_aFilters[Generic_Name]", "contains,"+s)
+	if q.Search != "" {
+		v.Set("_aFilters[Generic_Name]", "contains,"+q.Search)
 	}
 	if s := sorts[q.Sort]; s != "" {
 		v.Set("_sSort", s)
 	}
-	b, err := c.get(ctx, "/apiv11/Mod/Index?"+v.Encode(), q.Fresh)
+	return c.records(ctx, "/apiv11/Mod/Index?"+v.Encode(), q.Fresh)
+}
+
+func (c *Client) records(ctx context.Context, path string, fresh bool) (*Page, error) {
+	b, err := c.get(ctx, path, fresh)
 	if err != nil {
 		return nil, err
 	}
@@ -403,12 +527,48 @@ func (c *Client) Many(ctx context.Context, ids []int) ([]Card, error) {
 	for len(ids) > 0 {
 		part := ids[:min(len(ids), perPage)]
 		ids = ids[len(part):]
-		names := make([]string, len(part))
-		for i, id := range part {
+		cards, err := c.some(ctx, part)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, cards...)
+	}
+	return out, nil
+}
+
+var missing = regexp.MustCompile(`Mod\.(\d+)`)
+
+// some asks for up to one page of mods. The site refuses the whole request if one of them does
+// not exist, so those are taken out and the rest is asked for again.
+func (c *Client) some(ctx context.Context, ids []int) ([]Card, error) {
+	for {
+		c.mu.Lock()
+		ids = slices.DeleteFunc(slices.Clone(ids), func(id int) bool { return c.gone[id] })
+		c.mu.Unlock()
+		if len(ids) == 0 {
+			return nil, nil
+		}
+		names := make([]string, len(ids))
+		for i, id := range ids {
 			names[i] = strconv.Itoa(id)
 		}
 		b, err := c.get(ctx, "/apiv6/Mod/Multi?_csvRowIds="+strings.Join(names, ",")+
 			"&_csvProperties=_idRow,_sName,_sProfileUrl,_tsDateAdded,_tsDateUpdated,_aPreviewMedia,_aSubmitter,_aCategory,_bIsNsfw,_bIsObsolete,_nLikeCount,_nViewCount,_nDownloadCount", false)
+		var no *refusal
+		if errors.As(err, &no) {
+			found := false
+			c.mu.Lock()
+			for _, m := range missing.FindAllStringSubmatch(no.body, -1) {
+				id, _ := strconv.Atoi(m[1])
+				if slices.Contains(ids, id) {
+					c.gone[id], found = true, true
+				}
+			}
+			c.mu.Unlock()
+			if found {
+				continue
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -416,13 +576,14 @@ func (c *Client) Many(ctx context.Context, ids []int) ([]Card, error) {
 		if err := json.Unmarshal(b, &rs); err != nil {
 			return nil, ErrBusy
 		}
+		out := []Card{}
 		for _, r := range rs {
 			if r.ID != 0 {
 				out = append(out, r.card())
 			}
 		}
+		return out, nil
 	}
-	return out, nil
 }
 
 /* ---------- categories ---------- */

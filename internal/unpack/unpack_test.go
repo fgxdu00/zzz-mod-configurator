@@ -72,7 +72,7 @@ func TestMod(t *testing.T) {
 		{"loader", []item{{"d3dx.ini", "a"}, {"d3d11.dll", "a"}}, nil, 1, ErrLoader},
 	} {
 		dir := t.TempDir()
-		r, err := Mod(context.Background(), pack(t, c.items...), dir, nil)
+		r, err := Mod(context.Background(), []Archive{{Path: pack(t, c.items...)}}, dir, nil)
 		if !errors.Is(err, c.err) || err == nil && !slices.Equal(files(dir), c.want) || len(r.LeftOut) != c.left {
 			t.Errorf("%s: %v, %v, left out %v", c.name, files(dir), err, r.LeftOut)
 		}
@@ -83,7 +83,7 @@ func TestLimitsAndDamage(t *testing.T) {
 	old := MaxBytes
 	MaxBytes = 1000
 	big := pack(t, item{"a.ini", string(make([]byte, 5000))})
-	if _, err := Mod(context.Background(), big, t.TempDir(), nil); !errors.Is(err, ErrTooBig) {
+	if _, err := Mod(context.Background(), []Archive{{Path: big}}, t.TempDir(), nil); !errors.Is(err, ErrTooBig) {
 		t.Error("too big:", err)
 	}
 	MaxBytes = old
@@ -93,16 +93,16 @@ func TestLimitsAndDamage(t *testing.T) {
 	}
 	broken := filepath.Join(t.TempDir(), "b.zip")
 	os.WriteFile(broken, b, 0o644)
-	if _, err := Mod(context.Background(), broken, t.TempDir(), nil); !errors.Is(err, ErrDamaged) {
+	if _, err := Mod(context.Background(), []Archive{{Path: broken}}, t.TempDir(), nil); !errors.Is(err, ErrDamaged) {
 		t.Error("damaged:", err)
 	}
 	os.WriteFile(broken, []byte("<html>"), 0o644)
-	if _, err := Mod(context.Background(), broken, t.TempDir(), nil); !errors.Is(err, ErrFormat) {
+	if _, err := Mod(context.Background(), []Archive{{Path: broken}}, t.TempDir(), nil); !errors.Is(err, ErrFormat) {
 		t.Error("not an archive:", err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	stop()
-	if _, err := Mod(ctx, big, t.TempDir(), nil); !errors.Is(err, context.Canceled) {
+	if _, err := Mod(ctx, []Archive{{Path: big}}, t.TempDir(), nil); !errors.Is(err, context.Canceled) {
 		t.Error("cancel:", err)
 	}
 }
@@ -115,8 +115,17 @@ func TestOtherFormats(t *testing.T) {
 	}
 	for _, p := range samples {
 		dir := t.TempDir()
-		if _, err := Mod(context.Background(), p, dir, nil); err != nil || !slices.Equal(files(dir), []string{"Textures/body.dds", "mod.ini"}) {
+		if _, err := Mod(context.Background(), []Archive{{Path: p}}, dir, nil); err != nil || !slices.Equal(files(dir), []string{"Textures/body.dds", "mod.ini"}) {
 			t.Errorf("%s: %v %v", p, files(dir), err)
 		}
+	}
+}
+
+func TestSeveralArchives(t *testing.T) {
+	dir := t.TempDir()
+	core, assets := pack(t, item{"Core/a.ini", "a"}), pack(t, item{"Assets/tex/a.dds", "b"}, item{"Assets/tex2/b.dds", "b"})
+	_, err := Mod(context.Background(), []Archive{{core, "core"}, {assets, "assets"}, {core, "core"}}, dir, nil)
+	if want := []string{"assets/tex/a.dds", "assets/tex2/b.dds", "core/a.ini", "core (2)/a.ini"}; err != nil || !slices.Equal(files(dir), want) {
+		t.Error(files(dir), err)
 	}
 }

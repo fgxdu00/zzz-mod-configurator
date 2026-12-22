@@ -80,6 +80,7 @@ async function more(l, fresh) {
     l.more = page.more;
     l.total = page.total;
     // New mods push others to the next page, so the same mod can come twice.
+    if (page.similar && page.mods.length) l.grid.before(el("p", { class: "dim similar" }, "Nothing has this in its name. These are similar:"));
     const cards = page.mods.filter((c) => !l.ids.has(c.id) && !(b.hideAdult && c.adult && !b.mine));
     for (const c of cards) l.ids.add(c.id);
     l.cards.push(...cards);
@@ -125,7 +126,7 @@ function card(c) {
       el("span", { class: "dim", title: c.likes + " likes" }, icon("like"), compact.format(c.likes)),
       c.downloads ? el("span", { class: "dim", title: c.downloads + " downloads" }, icon("download"), compact.format(c.downloads))
         : el("span", { class: "dim", title: c.views + " views" }, icon("eye"), compact.format(c.views)),
-      el("button", { "aria-label": (s === "update" ? "Update " : "Install ") + c.name, onclick: guard(() => startInstall(c.id, 0, c)) }, s === "update" ? "Update" : s ? "Install again" : "Install")));
+      el("button", { "aria-label": (s === "update" ? "Update " : "Install ") + c.name, onclick: guard(() => startInstall(c.id, 0, c)) }, s === "update" ? "Update" : s ? "Reinstall" : "Install")));
 }
 
 // Installing changes only the badges, so the cards stay where they are.
@@ -203,13 +204,13 @@ export function paneItems() {
   const item = (text, on, run, shape, n) => el("button", { "aria-current": on && !b.mod ? "page" : null, onclick: guard(run) }, shape, el("span", { class: "cat" }, text), n ? el("span", { class: "dim" }, n) : null);
   const pic = (c) => (c.icon ? el("img", { class: "face", src: c.icon, alt: "", loading: "lazy", onerror: (e) => { e.target.style.visibility = "hidden"; } }) : el("span", { class: "face" }));
   const one = (c) => item(c.name, !b.mine && !b.member && b.cat === c.id, () => goBrowse({ cat: c.id }), pic(c), c.count ? compact.format(c.count) : null);
-  const cats = b.cats || [];
+  const cats = [...(b.cats || [])].sort((x, y) => y.count - x.count);
   return [
     item("All mods", !b.mine && !b.member && !b.cat, () => goBrowse({ cat: 0 }), icon("mods")),
     item("Installed", b.mine, () => goBrowse({ mine: true }), icon("check"), b.updates ? plural(b.updates, "update") : null),
     ...cats.map((c) => (c.kids.length
       ? el("details", { class: "tree", open: closed.has(c.id) ? null : true, ontoggle: (e) => { if (e.target.open) closed.delete(c.id); else closed.add(c.id); } },
-        el("summary", {}, c.name), one({ ...c, name: "All of " + c.name, icon: "" }), all(c.kids).sort((x, y) => x.name.localeCompare(y.name)).map(one))
+        el("summary", {}, c.name), one({ ...c, name: "All of " + c.name, icon: "" }), all(c.kids).filter((k) => k.count).sort((x, y) => x.name.localeCompare(y.name)).map(one))
       : one(c))),
   ];
 }
@@ -218,7 +219,7 @@ let asking = false;
 async function loadCats() {
   if (asking) return;
   asking = true;
-  try { b.cats = await api("gb/categories"); if (state.view === "browse") { renderPane(); const t = $(".head h2"); if (t && !b.mod && b.cat) t.textContent = name(b.cat); } } catch { setTimeout(() => { asking = false; if (state.view === "browse") loadCats(); }, 15000); return; }
+  try { b.cats = await api("gb/categories"); const most = Math.max(...b.cats.map((c) => c.count)); for (const c of b.cats) if (c.count < most) closed.add(c.id); if (state.view === "browse") { renderPane(); const t = $(".head h2"); if (t && !b.mod && b.cat) t.textContent = name(b.cat); } } catch { setTimeout(() => { asking = false; if (state.view === "browse") loadCats(); }, 15000); return; }
   asking = false;
 }
 
@@ -370,6 +371,10 @@ function clean(html, adult) {
       if (x.nodeType === 3) { out.push(x.data); continue; }
       if (x.nodeType !== 1 || skip.has(x.tagName)) continue;
       const kids = level < 40 ? walk(x, level + 1) : [];
+      if (x.tagName === "BR") { // at most one empty line in a row
+        const said = out.filter((n) => typeof n !== "string" || n.trim());
+        if (said.slice(-2).length === 2 && said.slice(-2).every((n) => n.tagName === "BR")) continue;
+      }
       if (plain.has(x.tagName)) out.push(el(x.tagName.toLowerCase(), {}, kids));
       else if (/^H[1-6]$/.test(x.tagName)) out.push(el("h4", {}, kids));
       else if (x.tagName === "A") { const u = address(x.getAttribute("href")); out.push(...(u && x.hasAttribute("href") ? [link(u, kids.length ? kids : [u])] : kids)); }
@@ -380,6 +385,7 @@ function clean(html, adult) {
     }
     return out;
   }
+  for (const x of [...doc.querySelectorAll("p, div")].reverse()) if (!x.textContent.trim() && !x.querySelector("img, iframe")) x.replaceWith(doc.createElement("br"));
   return walk(doc.body, 0);
 }
 
@@ -405,13 +411,14 @@ async function startInstall(id, fileID, known) {
   const m = b.mod?.id === id && b.mod.data || await details(id, known);
   const files = m.files.filter((f) => !f.unsafe && (!f.old || f.id === fileID)), mine = installed(id);
   if (!files.length) throw new Error("The author offers no file here that can be installed.");
-  let file = files.find((f) => f.id === fileID) || files[0];
+  const parts = files.filter((f) => /\b[1-9]\s*\/\s*[2-9]\b/.test(f.note)); // "1/2 Core", "2/2 Assets"
+  const first = files.find((f) => f.id === fileID) || files[0], pick = new Set(!fileID && parts.length > 1 ? parts : parts.includes(first) ? parts : [first]);
   // An outdated version is the one to replace first.
   let replace = mine.find((x) => isOld(x, m))?.id || "", named = false;
   const folders = [...new Set(state.mods.map((x) => x.category))];
-  const match = folders.find((c) => c.toLowerCase() === m.category.toLowerCase()) || m.category || "Other Misc";
-  const names = [...new Map([match, ...folders, ...all(b.cats || []).filter((c) => !c.kids.length).map((c) => c.name)].map((c) => [c.toLowerCase(), c])).values()];
-  const suggest = () => (files.length > 1 && mine.length ? m.name + " - " + file.name.replace(/\.[^.]*$/, "") : m.name);
+  const match = folders.find((c) => c.toLowerCase() === m.category.toLowerCase()) || folders.find((c) => c.toLowerCase() === m.folder.toLowerCase()) || m.folder || "Other Misc";
+  const names = [...new Map([match, ...folders, ...all(b.cats || []).filter((c) => !c.kids.length && !c.name.includes("/")).map((c) => c.name), "Other Misc"].map((c) => [c.toLowerCase(), c])).values()];
+  const suggest = () => (files.length > 1 && mine.length ? m.name + " - " + ([...pick][0] || first).name.replace(/\.[^.]*$/, "") : m.name);
   const title = el("input", { type: "text", value: suggest(), maxlength: 120, oninput: () => { named = true; } });
   const folder = el("select", {}, names.sort((x, y) => (y === match) - (x === match) || x.localeCompare(y)).map((c) => el("option", { value: c }, c)));
   const on = el("input", { type: "checkbox", checked: b.enableNew });
@@ -420,18 +427,23 @@ async function startInstall(id, fileID, known) {
   const radio = (group, value, checked, run, ...text) => el("label", { class: "choice" }, el("input", { type: "radio", name: group, value, checked, onchange: run }), el("span", {}, text));
   const swap = () => { fresh.hidden = Boolean(replace); kept.hidden = !replace; };
   const body = el("div", {},
-    files.length > 1 ? el("fieldset", {}, el("legend", {}, "Which file?"), files.map((f) => radio("file", f.id, f === file, () => { file = f; if (!named) title.value = suggest(); },
-      el("span", { class: "fname" }, f.name), f.note ? el("span", { class: "dim" }, f.note) : null, el("span", { class: "dim" }, size(f.size) + ", " + sinceText(f.added))))) : el("p", { class: "dim" }, file.name + ", " + size(file.size)),
+    files.length > 1 ? el("fieldset", {}, el("legend", {}, "Which file?"), el("p", { class: "dim" }, "Tick several to put them together into one mod."),
+      files.map((f) => el("label", { class: "choice" }, el("input", {
+        type: "checkbox", name: "file", value: f.id, checked: pick.has(f),
+        onchange: (e) => { if (e.target.checked) pick.add(f); else pick.delete(f); if (!named) title.value = suggest(); ok.disabled = !pick.size; },
+      }), el("span", {}, el("span", { class: "fname" }, f.name), f.note ? el("span", { class: "dim" }, f.note) : null, el("span", { class: "dim" }, size(f.size) + ", " + sinceText(f.added))))))
+      : el("p", { class: "dim" }, first.name + ", " + size(first.size)),
     mine.length ? el("fieldset", {}, el("legend", {}, "You have this mod already"),
       mine.map((x) => radio("old", x.id, x.id === replace, () => { replace = x.id; swap(); }, "Replace " + x.category + " / " + x.name)),
       radio("old", "", !replace, () => { replace = ""; swap(); }, "Install next to it")) : null,
     fresh, kept);
   swap();
+  let ok;
   const yes = await new Promise((done) => show(true, m.name, body, (close) => [
-    el("button", { onclick: () => close(false) }, "Cancel"), el("button", { class: "main", autofocus: true, onclick: () => close(true) }, "Install")], done));
+    el("button", { onclick: () => close(false) }, "Cancel"), ok = el("button", { class: "main", autofocus: true, onclick: () => close(true) }, "Install")], done));
   if (!yes) return;
   if (!replace && on.checked !== b.enableNew) { b.enableNew = on.checked; api("browse", { enableNew: b.enableNew }).catch(() => {}); }
-  await api("install", { mod: id, file: file.id, name: title.value, category: folder.value, on: on.checked, replace });
+  await api("install", { mod: id, files: [...pick].map((f) => f.id), name: title.value, category: folder.value, on: on.checked, replace });
   watch();
 }
 

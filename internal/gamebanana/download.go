@@ -14,6 +14,8 @@ import (
 	"time"
 )
 
+var ErrNoFile = errors.New("this file is missing on GameBanana's server. Try another file, or ask the author")
+
 var ErrChecksum = errors.New("the download arrived damaged. Try again")
 
 const stall = 30 * time.Second // without any data
@@ -65,7 +67,7 @@ func (c *Client) Download(ctx context.Context, f File, path string, progress fun
 				}
 			}
 		}
-		if errors.Is(err, ErrGone) || errors.As(err, new(*os.PathError)) {
+		if errors.Is(err, ErrNoFile) || errors.As(err, new(*os.PathError)) {
 			return err
 		}
 		if now > got && !errors.Is(err, ErrChecksum) {
@@ -108,7 +110,7 @@ func (c *Client) part(ctx context.Context, f File, out *os.File, got int64, prog
 			return err
 		}
 	case res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusGone:
-		return ErrGone
+		return ErrNoFile
 	case res.StatusCode == http.StatusRequestedRangeNotSatisfiable:
 		return errors.Join(ErrBusy, out.Truncate(0))
 	default:

@@ -4,6 +4,7 @@ package unpack
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -63,12 +64,43 @@ type job struct {
 	result Result
 }
 
-// Mod unpacks an archive into dir, which must be empty, so that the mod's own files are directly
-// in it. progress gets the number of bytes written so far.
-func Mod(ctx context.Context, archive, dir string, progress func(int64)) (Result, error) {
+// Archive is a file to unpack. Name is the folder it gets if a mod comes in several files.
+type Archive struct{ Path, Name string }
+
+// Mod unpacks into dir, which must be empty. The files of a single archive are directly in it,
+// several archives get a folder each. progress gets the number of bytes written so far.
+func Mod(ctx context.Context, list []Archive, dir string, progress func(int64)) (Result, error) {
 	j := &job{ctx: ctx, done: progress}
+	for _, a := range list {
+		to := dir
+		if len(list) > 1 {
+			name := cmp.Or(CleanName(a.Name), "part")
+			to = filepath.Join(dir, name)
+			for n := 2; os.Mkdir(to, 0o755) != nil; n++ {
+				if n > 100 {
+					return j.result, fmt.Errorf("the folder %s cannot be made", to)
+				}
+				to = filepath.Join(dir, fmt.Sprintf("%s (%d)", name, n))
+			}
+		}
+		if err := j.one(a.Path, to); err != nil {
+			return j.result, err
+		}
+	}
+	if has(dir, func(n string) bool { return strings.EqualFold(n, "d3dx.ini") }) {
+		return j.result, ErrLoader
+	}
+	if !has(dir, isINI) {
+		return j.result, ErrNoMod
+	}
+	j.result.Files = j.files
+	return j.result, nil
+}
+
+// one unpacks an archive, and the archives in it if there is no mod yet.
+func (j *job) one(archive, dir string) error {
 	if err := j.archive(archive, dir); err != nil {
-		return j.result, err
+		return err
 	}
 	for range depth - 1 {
 		if has(dir, isINI) {
@@ -80,28 +112,21 @@ func Mod(ctx context.Context, archive, dir string, progress func(int64)) (Result
 		}
 		for _, p := range inner {
 			to := strings.TrimSuffix(p, filepath.Ext(p))
-			if _, err := os.Lstat(to); err == nil || len(inner) == 1 && len(find(dir, func(string) bool { return true })) == 1 {
+			if _, err := os.Lstat(to); err == nil {
 				to = p + "_"
 			}
 			if err := os.MkdirAll(to, 0o755); err != nil {
-				return j.result, err
+				return err
 			}
 			if err := j.archive(p, to); err != nil {
-				return j.result, err
+				return err
 			}
 			if err := os.Remove(p); err != nil {
-				return j.result, err
+				return err
 			}
 		}
 	}
-	if has(dir, func(n string) bool { return strings.EqualFold(n, "d3dx.ini") }) {
-		return j.result, ErrLoader
-	}
-	if !has(dir, isINI) {
-		return j.result, ErrNoMod
-	}
-	j.result.Files = j.files
-	return j.result, flatten(dir)
+	return flatten(dir)
 }
 
 func (j *job) archive(p, dir string) error {
@@ -346,7 +371,7 @@ func flatten(dir string) error {
 		}
 		outer := filepath.Join(dir, es[0].Name())
 		tmp := filepath.Join(dir, ".zmc-unpack")
-		if err := os.Rename(outer, tmp); err != nil {
+		if err := rename(outer, tmp); err != nil {
 			return err
 		}
 		inner, err := os.ReadDir(tmp)
@@ -354,7 +379,7 @@ func flatten(dir string) error {
 			return err
 		}
 		for _, e := range inner {
-			if err := os.Rename(filepath.Join(tmp, e.Name()), filepath.Join(dir, e.Name())); err != nil {
+			if err := rename(filepath.Join(tmp, e.Name()), filepath.Join(dir, e.Name())); err != nil {
 				return err
 			}
 		}
@@ -363,4 +388,15 @@ func flatten(dir string) error {
 		}
 	}
 	return nil
+}
+
+// rename tries for a moment, because a virus scanner may still look at the new files.
+func rename(from, to string) (err error) {
+	for range 20 {
+		if err = os.Rename(from, to); err == nil {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return err
 }

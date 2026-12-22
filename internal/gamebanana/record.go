@@ -1,6 +1,7 @@
 package gamebanana
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"path"
@@ -79,6 +80,7 @@ type image struct {
 	Base    string `json:"_sBaseUrl"`
 	File    string `json:"_sFile"`
 	File220 string `json:"_sFile220"`
+	File100 string `json:"_sFile100"`
 	File530 string `json:"_sFile530"`
 	Caption string `json:"_sCaption"`
 }
@@ -89,6 +91,8 @@ func (i image) at(width int) string {
 	switch {
 	case width == 220 && i.File220 != "":
 		f = i.File220
+	case width == 220 && i.File100 != "": // only the first picture has all sizes
+		f = i.File100
 	case width == 530 && i.File530 != "":
 		f = i.File530
 	}
@@ -147,7 +151,9 @@ type record struct {
 	Media      media      `json:"_aPreviewMedia"`
 	Submitter  named      `json:"_aSubmitter"`
 	Category   named      `json:"_aCategory"`
+	Sub        named      `json:"_aSubCategory"`
 	Root       named      `json:"_aRootCategory"`
+	Super      named      `json:"_aSuperCategory"`
 	Likes      number     `json:"_nLikeCount"`
 	Views      number     `json:"_nViewCount"`
 	Downloads  number     `json:"_nDownloadCount"`
@@ -157,8 +163,6 @@ type record struct {
 	Text       string     `json:"_sText"`
 	Old        bool       `json:"_bIsObsolete"`
 	NSFW       bool       `json:"_bIsNsfw"`
-	Rated      bool       `json:"_bHasContentRatings"`
-	Ratings    any        `json:"_aContentRatings"`
 	Visibility string     `json:"_sInitialVisibility"`
 	Files      list[file] `json:"_aFiles"`
 	OldFiles   list[file] `json:"_aArchivedFiles"`
@@ -167,18 +171,26 @@ type record struct {
 func (r record) card() Card {
 	c := Card{ID: int(r.ID), Name: strings.TrimSpace(r.Name), Author: r.Submitter.Name, Category: r.Category.Name, Added: int64(r.Added),
 		Updated: int64(max(r.Updated, r.Added)), Likes: int(r.Likes), Views: int(r.Views), Downloads: int(r.Downloads), Old: r.Old}
-	if c.Category == "" {
-		c.Category = r.Root.Name
-	}
+	root := cmp.Or(r.Root.Name, r.Super.Name)
+	c.Category = cmp.Or(c.Category, r.Sub.Name, root)
+	c.Folder = folder(root, c.Category)
 	if len(r.Media.Images) > 0 {
 		c.Image = r.Media.Images[0].at(530)
 	}
-	rated := false
-	if m, ok := r.Ratings.(map[string]any); ok {
-		rated = len(m) > 0
-	}
-	c.Adult = r.NSFW || r.Rated || rated || r.Visibility == "hide" || r.Visibility == "warn"
+	// "warn" is for things like swimsuits. The other lists have no such level, only yes or no.
+	c.Adult = r.Visibility == "hide" || r.Visibility == "" && r.NSFW
 	return c
+}
+
+// folder names the folder like the mod manager does: characters have their own, the rest goes by kind.
+func folder(root, category string) string {
+	if strings.HasSuffix(category, "Skins") {
+		return "Other Misc" // for no character in particular
+	}
+	if root != "" && !strings.HasSuffix(root, "Skins") {
+		category = root
+	}
+	return strings.ReplaceAll(category, "/", " ")
 }
 
 func lastNumber(address string) int {

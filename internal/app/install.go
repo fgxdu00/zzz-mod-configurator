@@ -21,10 +21,10 @@ import (
 	"github.com/fgxdu00/zzz-mod-configurator/internal/unpack"
 )
 
-// InstallRequest says which file of which mod to install, and where.
+// InstallRequest says which files of which mod to install, and where.
 type InstallRequest struct {
 	Mod      int    `json:"mod"`
-	File     int    `json:"file"`
+	Files    []int  `json:"files"`    // several files become one mod
 	Name     string `json:"name"`     // folder name
 	Category string `json:"category"` // character folder
 	On       bool   `json:"on"`
@@ -72,7 +72,7 @@ func (a *App) Downloads() []Download {
 
 func (a *App) Install(r InstallRequest) (*Download, error) {
 	r.Name, r.Category = folderName(r.Name), unpack.CleanName(strings.TrimSpace(strings.NewReplacer("/", "-", `\`, "-").Replace(r.Category)))
-	if r.Mod <= 0 || r.File <= 0 || r.Name == "" || r.Category == "" {
+	if r.Mod <= 0 || len(r.Files) == 0 || r.Name == "" || r.Category == "" {
 		return nil, errors.New("the mod needs a name and a character folder")
 	}
 	if len(r.Category) >= 8 && strings.EqualFold(r.Category[:8], "DISABLED") {
@@ -86,14 +86,15 @@ func (a *App) Install(r InstallRequest) (*Download, error) {
 	q := &a.queue
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	same := func(d *Download) bool {
+		return d.want.Mod == r.Mod && slices.ContainsFunc(r.Files, func(f int) bool { return slices.Contains(d.want.Files, f) })
+	}
 	for _, d := range q.list {
-		if d.want.Mod == r.Mod && d.want.File == r.File && d.State != "done" && d.State != "failed" {
+		if same(d) && d.State != "done" && d.State != "failed" {
 			return nil, errors.New("this file is being installed already")
 		}
 	}
-	q.list = slices.DeleteFunc(q.list, func(d *Download) bool { // a new try replaces the failed one
-		return d.want.Mod == r.Mod && d.want.File == r.File
-	})
+	q.list = slices.DeleteFunc(q.list, same) // a new try replaces the failed one
 	q.next++
 	ctx, stop := context.WithCancel(context.Background())
 	d := &Download{ID: q.next, Mod: r.Mod, Name: r.Name, Category: r.Category, State: "waiting", On: r.On, Update: r.Replace != "", want: r, stop: stop}
@@ -153,26 +154,36 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(mod.Files, func(f gamebanana.File) bool { return f.ID == d.want.File })
-	if i < 0 {
-		return errors.New("the author took this file down. Open the mod again to see its current files")
-	}
-	file := mod.Files[i]
-	if file.Unsafe != "" {
-		return fmt.Errorf("GameBanana's virus check warns about this file (%s), so the app does not install it", file.Unsafe)
+	files, total := []gamebanana.File{}, int64(0)
+	for _, id := range d.want.Files {
+		i := slices.IndexFunc(mod.Files, func(f gamebanana.File) bool { return f.ID == id })
+		if i < 0 {
+			return errors.New("the author took this file down. Open the mod again to see its current files")
+		}
+		if f := mod.Files[i]; f.Unsafe != "" {
+			return fmt.Errorf("GameBanana's virus check warns about %s (%s), so the app does not install it", f.Name, f.Unsafe)
+		}
+		files, total = append(files, mod.Files[i]), total+mod.Files[i].Size
 	}
 	work := filepath.Join(a.Store.Dir, "downloads")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return err
 	}
-	// The part of a broken download stays for the next try.
-	archive := filepath.Join(work, strconv.Itoa(file.ID)+".part")
-	err = a.GB.Download(ctx, file, archive, func(got, total int64) { set(func() { d.Got, d.Total = got, total }) })
-	if err != nil {
-		if ctx.Err() != nil {
-			os.Remove(archive)
+	archives, before := []unpack.Archive{}, int64(0)
+	for _, f := range files {
+		// The part of a broken download stays for the next try.
+		p := filepath.Join(work, strconv.Itoa(f.ID)+".part")
+		archives = append(archives, unpack.Archive{Path: p, Name: strings.TrimSuffix(f.Name, filepath.Ext(f.Name))})
+		err := a.GB.Download(ctx, f, p, func(got, all int64) {
+			set(func() { d.Got, d.Total = before+got, max(total, before+all) })
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				remove(archives)
+			}
+			return err
 		}
-		return err
+		before += f.Size
 	}
 	set(func() { d.State, d.Got, d.Total = "unpacking", 0, 0 })
 	tmp, err := os.MkdirTemp(work, "unpack-")
@@ -180,13 +191,19 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	res, err := unpack.Mod(ctx, archive, tmp, func(n int64) { set(func() { d.Got = n }) })
-	os.Remove(archive) // unpacked, or of no use
+	res, err := unpack.Mod(ctx, archives, tmp, func(n int64) { set(func() { d.Got = n }) })
+	remove(archives) // unpacked, or of no use
 	if err != nil {
 		return err
 	}
 	set(func() { d.LeftOut = res.LeftOut })
 	return a.place(ctx, d, mod, tmp, set)
+}
+
+func remove(list []unpack.Archive) {
+	for _, a := range list {
+		os.Remove(a.Path)
+	}
 }
 
 // place adds what the mod manager needs to the unpacked mod and moves it into the mods folder.
@@ -457,9 +474,12 @@ func writeMeta(dir, old string, mod *gamebanana.Mod, now time.Time) error {
 func (a *App) Recover() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	tmp, _ := filepath.Glob(filepath.Join(a.Store.Dir, "downloads", "unpack-*"))
-	for _, p := range tmp {
-		os.RemoveAll(p)
+	work := filepath.Join(a.Store.Dir, "downloads")
+	es, _ := os.ReadDir(work)
+	for _, e := range es {
+		if i, err := e.Info(); err == nil && (e.IsDir() || time.Since(i.ModTime()) > 3*24*time.Hour) {
+			os.RemoveAll(filepath.Join(work, e.Name()))
+		}
 	}
 	if a.scan() != nil {
 		return

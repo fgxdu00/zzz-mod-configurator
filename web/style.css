@@ -79,7 +79,7 @@ main { overflow: auto; min-height: 0; background: var(--page); border: 1px solid
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(172px, 1fr)); gap: 14px; }
 .card { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
 .card:hover { background: #333; border-color: var(--edge); }
-.card .open { display: block; width: 100%; flex: 1; padding: 0; text-align: left; background: none; border: 0; border-radius: 0; }
+.card .open { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; width: 100%; flex: 1; padding: 0; text-align: left; background: none; border: 0; border-radius: 0; }
 .card .open:hover:not(:disabled) { background: none; }
 .card .open:focus-visible { outline-offset: -3px; }
 .pic { display: block; width: 100%; aspect-ratio: 5/6; object-fit: cover; background: var(--raise); }
@@ -89,7 +89,7 @@ main { overflow: auto; min-height: 0; background: var(--page); border: 1px solid
 .card.off .name { color: var(--dim); }
 .card .words { display: block; padding: 9px 12px 2px; }
 .card .name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; min-height: 2.7em; overflow-wrap: anywhere; }
-.card .state { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--dim); }
+.card .state { margin-top: 3px; display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--dim); }
 .card > .switch { padding: 5px 12px 10px; }
 .card.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .mark { position: absolute; top: 10px; right: 10px; width: 24px; height: 24px; border-radius: 5px; display: grid; place-items: center; background: #202020c0; border: 1px solid #ffffff80; }
@@ -283,3 +283,4 @@ progress { appearance: none; display: block; width: 100%; height: 3px; border: 0
 progress::-webkit-progress-bar { background: var(--raise); }
 progress::-webkit-progress-value { background: var(--accent); transition: width .3s; }
 @media (max-width: 1060px) { .gbmod { grid-template-columns: minmax(0, 1fr) 230px; padding-inline: 18px; gap: 8px 20px; } }
+.similar { margin-bottom: 14px; }

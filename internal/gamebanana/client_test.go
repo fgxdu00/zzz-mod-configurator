@@ -21,20 +21,20 @@ func fake(t *testing.T, h http.HandlerFunc) *Client {
 
 func TestShapesOfTheAnswer(t *testing.T) {
 	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("_aFilters[Generic_Game]") != "19567" || r.URL.Query().Get("_aFilters[Generic_Name]") != "contains,red coat" {
+		if r.URL.Query().Get("_aFilters[Generic_Game]") != "19567" || r.URL.Query().Get("_aFilters[Generic_Name]") != "contains,red" {
 			t.Error("wrong request:", r.URL)
 		}
 		w.Write([]byte(`{"_aMetadata":{"_nRecordCount":3,"_bIsComplete":true},"_aRecords":[
-			{"_idRow":1,"_sName":" A ","_tsDateAdded":"5","_aPreviewMedia":{"_aImages":[{"_sBaseUrl":"https://i/x","_sFile":"a.jpg","_sFile530":"530-90_a.jpg"}]},"_aSubmitter":{"_sName":"Me"},"_aRootCategory":{"_sName":"Skins"},"_bHasContentRatings":true},
+			{"_idRow":1,"_sName":" A ","_tsDateAdded":"5","_aPreviewMedia":{"_aImages":[{"_sBaseUrl":"https://i/x","_sFile":"a.jpg","_sFile530":"530-90_a.jpg"}]},"_aSubmitter":{"_sName":"Me"},"_aRootCategory":{"_sName":"Skins"},"_sInitialVisibility":"hide"},
 			{"_idRow":2,"_sName":"B","_tsDateAdded":5,"_tsDateUpdated":9,"_aPreviewMedia":[],"_aSubmitter":[],"_nLikeCount":null,"_aContentRatings":[]},
 			"nonsense"]}`))
 	})
-	p, err := c.List(context.Background(), Query{Search: " red,  coat "})
+	p, err := c.List(context.Background(), Query{Search: " red, "})
 	if err != nil || len(p.Mods) != 2 || p.More || p.Total != 3 {
 		t.Fatal(p, err)
 	}
 	a, b := p.Mods[0], p.Mods[1]
-	if a.Name != "A" || a.Updated != 5 || a.Image != "https://i/x/530-90_a.jpg" || a.Category != "Skins" || !a.Adult || b.Adult || b.Updated != 9 {
+	if a.Name != "A" || a.Updated != 5 || a.Image != "https://i/x/530-90_a.jpg" || a.Category != "Skins" || a.Folder != "Other Misc" || !a.Adult || b.Adult || b.Updated != 9 {
 		t.Errorf("%+v %+v", a, b)
 	}
 }
@@ -105,5 +105,45 @@ func TestCategoriesAndAddresses(t *testing.T) {
 		if c.trusted(in) != want {
 			t.Error(in)
 		}
+	}
+}
+
+func TestSeveralWords(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		switch q := r.URL.Query(); q.Get("_aFilters[Generic_Name]") + q.Get("_sSearchString") {
+		case "contains,miyabi":
+			w.Write([]byte(`{"_aMetadata":{"_nRecordCount":2,"_bIsComplete":true},"_aRecords":[{"_idRow":1,"_sName":"Miyabi Bunny","_tsDateAdded":1},{"_idRow":2,"_sName":"Miyabi","_tsDateAdded":2}]}`))
+		case "contains,bunny":
+			w.Write([]byte(`{"_aMetadata":{"_nRecordCount":3,"_bIsComplete":true},"_aRecords":[{"_idRow":1,"_sName":"Miyabi Bunny","_tsDateAdded":1},{"_idRow":3,"_sName":"Sweet Bunny","_tsDateAdded":3,"_aSubCategory":{"_sName":"Hoshimi Miyabi"}},{"_idRow":4,"_sName":"Bunny","_tsDateAdded":4}]}`))
+		case "miyaby bunni":
+			w.Write([]byte(`{"_aMetadata":{"_nRecordCount":99},"_aRecords":[{"_idRow":1,"_sName":"Miyabi Bunny"}]}`))
+		default:
+			w.Write([]byte(`{"_aMetadata":{"_nRecordCount":0,"_bIsComplete":true},"_aRecords":[]}`))
+		}
+	})
+	p, err := c.List(context.Background(), Query{Search: "Bunny MIYABI"})
+	if err != nil || len(p.Mods) != 2 || p.Mods[0].ID != 3 || p.Mods[1].ID != 1 || p.Similar {
+		t.Error(p, err)
+	}
+	if p, err = c.List(context.Background(), Query{Search: "miyaby bunni"}); err != nil || len(p.Mods) != 1 || !p.Similar || p.More {
+		t.Error(p, err)
+	}
+}
+
+func TestDeletedModsDoNotBreakTheList(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("_csvRowIds") != "5,7" {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"_sErrorCode":"INPUT_ERRORS","_aErrorData":{"_csvRowIds":{"_sErrorMessage":"Record Mod.6 doesn't exist"}}}`))
+			return
+		}
+		w.Write([]byte(`[{"_idRow":5,"_sName":"A","_bIsNsfw":true},{"_idRow":7,"_sName":"B"}]`))
+	})
+	cards, err := c.Many(context.Background(), []int{5, 6, 7})
+	if err != nil || len(cards) != 2 || !cards[0].Adult {
+		t.Error(cards, err)
+	}
+	if cards, err := c.Many(context.Background(), []int{6}); err != nil || len(cards) != 0 {
+		t.Error(cards, err)
 	}
 }

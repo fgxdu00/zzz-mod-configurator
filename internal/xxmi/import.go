@@ -108,7 +108,7 @@ func each(ctx context.Context, root string, f func(rel string, e os.FileInfo) er
 		if err = errors.Join(err, ctx.Err()); err != nil {
 			return err
 		}
-		i, err := e.Info()
+		i, err := os.Lstat(p) // what Windows lists for a folder can be out of date
 		if err != nil {
 			return err
 		}

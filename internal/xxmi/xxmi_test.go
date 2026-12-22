@@ -134,9 +134,9 @@ func read(p string) string { b, _ := os.ReadFile(p); return string(b) }
 // tree lists every file with its content and date.
 func tree(dir string) map[string]string {
 	out := map[string]string{}
-	filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+	filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
 		if err == nil {
-			i, _ := e.Info()
+			i, _ := os.Stat(p)
 			rel, _ := filepath.Rel(dir, p)
 			out[filepath.ToSlash(rel)] = i.ModTime().String() + read(p)
 		}

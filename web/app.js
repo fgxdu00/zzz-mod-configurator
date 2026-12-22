@@ -933,6 +933,18 @@ async function renderHistory() {
 
 /* ---------- settings ---------- */
 
+function downloadSettings(s) {
+  const count = el("select", { "aria-label": "Max connections", disabled: Boolean(s.oneConnection), onchange: guard(() => api("connections", { count: Number(count.value) })) },
+    [1, 2, 3, 4, 5, 6, 7, 8].map((n) => el("option", { value: String(n), selected: n === (s.connections || 4) }, String(n))));
+  return el("div", { class: "setting" }, el("h3", {}, "Downloads"),
+    el("label", { class: "check" }, el("input", {
+      type: "checkbox", checked: !s.oneConnection,
+      onchange: guard(async (e) => { const on = e.target.checked; await api("connections", { fast: on }); count.disabled = !on; }),
+    }), "Fast download"),
+    el("p", { class: "dim" }, "Uses several connections for each file. GameBanana sends only a little per second over one."),
+    el("label", { class: "check" }, "Max connections", count));
+}
+
 async function renderSettings() {
   const [{ settings, dataDir }, kept, loader] = await Promise.all([api("settings"), api("kept"), loaderSettings()]);
   const dir = el("input", { type: "text", value: settings.modsDir, "aria-label": "Mods folder", placeholder: "Paste the path of your mod manager or Mods folder" });
@@ -944,6 +956,7 @@ async function renderSettings() {
       }),
     }, el("h3", {}, "Mods folder"), el("div", { class: "line" }, dir, el("button", { class: "main" }, "Use this folder")),
       el("p", { class: "dim" }, "The app only changes .ini files inside this folder. Enabling or disabling a mod renames its folder, the same way FlairX does it.")),
+    downloadSettings(settings),
     el("div", { class: "setting" }, el("h3", {}, "Pictures"), el("label", { class: "check" }, el("input", {
       type: "checkbox", checked: settings.blurNsfw,
       onchange: guard(async (e) => { await api("blur", { on: e.target.checked }); state.blur = e.target.checked; }),

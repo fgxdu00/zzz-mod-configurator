@@ -26,6 +26,20 @@ type Settings struct {
 	BrowseSort string `json:"browseSort,omitempty"`
 	HideAdult  bool   `json:"hideAdult,omitempty"`
 	EnableNew  bool   `json:"enableNew,omitempty"` // switch new mods on right after installing
+
+	OneConnection bool `json:"oneConnection,omitempty"` // fast download is off
+	Connections   int  `json:"connections,omitempty"`   // per file, for fast download; 0 is the default
+}
+
+// DownloadConnections is how many connections one file may use.
+func (s Settings) DownloadConnections() int {
+	switch {
+	case s.OneConnection:
+		return 1
+	case s.Connections <= 0:
+		return 4
+	}
+	return min(s.Connections, 8)
 }
 
 // Preset is a saved look: values per config file.

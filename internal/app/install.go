@@ -180,6 +180,10 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 		}
 		files, total = append(files, mod.Files[i]), total+mod.Files[i].Size
 	}
+	opts, err := a.Store.Settings()
+	if err != nil {
+		return err
+	}
 	work := filepath.Join(a.Store.Dir, "downloads")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return err
@@ -189,7 +193,7 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 		// The part of a broken download stays for the next try.
 		p := filepath.Join(work, strconv.Itoa(f.ID)+".part")
 		archives = append(archives, unpack.Archive{Path: p, Name: strings.TrimSuffix(f.Name, filepath.Ext(f.Name))})
-		err := a.GB.Download(ctx, f, p, func(got, all int64) {
+		err := a.GB.Download(ctx, f, p, opts.DownloadConnections(), func(got, all int64) {
 			set(func() { d.Got, d.Total = before+got, max(total, before+all) })
 		})
 		if err != nil {
@@ -557,7 +561,7 @@ func (a *App) Recover() {
 	work := filepath.Join(a.Store.Dir, "downloads")
 	es, _ := os.ReadDir(work)
 	for _, e := range es {
-		if i, err := e.Info(); err == nil && (e.IsDir() || time.Since(i.ModTime()) > 3*24*time.Hour) {
+		if i, err := e.Info(); err == nil && (e.IsDir() || strings.HasSuffix(e.Name(), ".parts") || time.Since(i.ModTime()) > 3*24*time.Hour) {
 			os.RemoveAll(filepath.Join(work, e.Name()))
 		}
 	}

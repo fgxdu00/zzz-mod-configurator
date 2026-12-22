@@ -581,11 +581,23 @@ export async function watch() {
   } catch { /* the next install starts it again */ } finally { watching = false; }
 }
 
+// The speed of a download over the last few seconds.
+const seen = new Map();
+function speed(d) {
+  const now = performance.now(), last = seen.get(d.id) || [];
+  if (last.length && d.got < last[last.length - 1].got) last.length = 0;
+  last.push({ now, got: d.got });
+  while (last.length > 2 && now - last[0].now > 4000) last.shift();
+  seen.set(d.id, last);
+  const time = now - last[0].now;
+  return time < 1000 ? "" : ", " + ((d.got - last[0].got) / time / 1000).toFixed(1) + " MB/s";
+}
+
 function draw(ds) {
   const box = $("#downloads"), have = new Map([...box.children].map((n) => [n.dataset.id, n]));
   box.hidden = !ds.length;
   for (const d of ds) {
-    const id = String(d.id), text = { waiting: "Waiting", unpacking: "Unpacking", failed: d.error, downloading: d.total ? size(d.got) + " of " + size(d.total) : "Starting" }[d.state];
+    const id = String(d.id), text = { waiting: "Waiting", unpacking: "Unpacking", failed: d.error, downloading: d.total ? size(d.got) + " of " + size(d.total) + speed(d) : "Starting" }[d.state];
     let n = have.get(id);
     have.delete(id);
     if (!n || n.dataset.state !== d.state) {

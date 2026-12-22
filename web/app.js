@@ -2,7 +2,7 @@ import { applySettings, closePage, findFor, openPage, paneItems, place as browse
 import { loaderSettings, refreshLoader, startPlay } from "./play.js";
 import { view } from "./viewer.js";
 import { addMod } from "./add.js";
-import { checkAtStart, checkButton, followMods, hasUpdate, isOwn, newsButtons, wanted, update, updateButton, updateTag, versionNote } from "./updates.js";
+import { checkAtStart, checkButton, followMods, hasUpdate, isOwn, modID, newsButtons, wanted, update, updateButton, updateTag, versionNote } from "./updates.js";
 import { $, main, dialog, el, icon, api, mentioned } from "./ui.js";
 
 const toastBox = $("#toast");
@@ -298,6 +298,7 @@ function modMenu(e, m, after) {
     item(m.active ? "off" : "check", m.active ? "Disable" : "Enable", async () => { try { await setActive([m], !m.active); } finally { after(); } }),
     hasUpdate(m) ? item("download", "Update", () => update(m)) : null,
     m.image ? item("look", "View pictures", () => viewPictures(m)) : null,
+    isOwn(m) ? null : item("browse", "Open mod page", () => openPage(modID(m.url))),
     item("folder", "Open folder", () => api("open", { mod: m.id })),
     el("hr"),
     item("copy", "Copy name", async () => { await copyText(m.name); toast("Name copied."); }),

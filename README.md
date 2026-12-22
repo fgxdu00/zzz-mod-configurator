@@ -28,7 +28,7 @@ It never deletes any part of a mod.
 - **Presets**: saves a look under a name.
 - **History**: undoes any save, byte for byte.
 
-Sort by character, name, enabled, baked, date added or date changed. Press **Select** to pick several mods and change them together. Right-click a mod to enable or disable it, open its folder, copy its name or remove it. The mouse's back and forward buttons work.
+Sort by character, name, enabled, baked, date added or date changed. Press **Select** to pick several mods and change them together. Right-click a mod to enable or disable it, open its GameBanana page in Browse, open its folder, copy its name or remove it. The mouse's back and forward buttons work.
 
 The app follows the mods folder by itself: mods you add, remove or switch in the mod manager show up
 within a few seconds, with their pictures.

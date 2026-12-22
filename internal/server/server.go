@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/fgxdu00/zzz-mod-configurator/internal/app"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/gamebanana"
+	"github.com/fgxdu00/zzz-mod-configurator/internal/library"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/store"
 )
 
@@ -146,12 +148,29 @@ func (s *Server) routes() http.Handler {
 		if list == nil {
 			list = []store.Preset{}
 		}
-		reply(w, map[string]any{"mod": m, "presets": list, "backups": backups}, err)
+		reply(w, map[string]any{"mod": m, "presets": list, "backups": backups, "pictures": m.Pictures()}, err)
 	})
 	mux.HandleFunc("GET /api/image", func(w http.ResponseWriter, r *http.Request) {
 		if m := a.Mod(r.URL.Query().Get("id")); m != nil && m.ImagePath() != "" {
 			w.Header().Set("Cache-Control", "private, max-age=600")
 			http.ServeFile(w, r, m.ImagePath())
+			return
+		}
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("GET /api/pictures", func(w http.ResponseWriter, r *http.Request) {
+		m := a.Mod(r.URL.Query().Get("id"))
+		if m == nil {
+			reply(w, nil, errors.New("that mod is not in the mods folder any more"))
+			return
+		}
+		reply(w, m.Pictures(), nil)
+	})
+	mux.HandleFunc("GET /api/picture", func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Query().Get("name")
+		if m := a.Mod(r.URL.Query().Get("id")); m != nil && slices.ContainsFunc(m.Pictures(), func(p library.Picture) bool { return p.Name == name }) {
+			w.Header().Set("Cache-Control", "private, max-age=600")
+			http.ServeFile(w, r, filepath.Join(m.Dir(), name))
 			return
 		}
 		http.NotFound(w, r)

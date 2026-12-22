@@ -1,5 +1,6 @@
 // Finds mods on GameBanana and installs them.
 import { $, main, dialog, el, icon, api } from "./ui.js";
+import { view } from "./viewer.js";
 import { state, toast, binButton, guard, show, visit, load, openMod, removeMods, render, renderPane, dropMenu, sinceText } from "./app.js";
 
 const sortNames = {
@@ -345,7 +346,7 @@ async function renderPage() {
   const m = page.data;
   frame(m.name, el("div", { class: "content" }, gallery(m),
     m.summary ? el("p", { class: "summary" }, m.summary) : null,
-    m.text ? el("section", { class: "text" }, clean(m.text, m.adult)) : null,
+    m.text ? el("section", { class: "text" }, clean(m.text, m.adult, m.name)) : null,
     comments(m)), el("aside", { id: "side" }));
   aside();
 }
@@ -411,27 +412,17 @@ function gallery(m) {
   big.className = open ? "" : "blur";
   stage.append(big, ...(n > 1 ? [arrow(-1, "Previous picture"), arrow(1, "Next picture")] : []), ...(open ? [] : [uncover]));
   stage.addEventListener("keydown", (e) => { if (e.key === "ArrowLeft" && !e.altKey) pick(b.picture - 1); if (e.key === "ArrowRight" && !e.altKey) pick(b.picture + 1); });
-  big.addEventListener("click", () => { if (open) zoom(m); });
+  const closer = () => view({ title: m.name, pictures: m.pictures, at: b.picture, done: (i) => { if (i !== b.picture) pick(i); } });
+  big.addEventListener("click", () => { if (open) closer(); });
+  stage.append(el("button", { class: "look", title: "Look closer", "aria-label": "Look closer", onclick: () => { if (!open) uncover.click(); closer(); } }, icon("look")));
   queueMicrotask(() => pick(0));
   return el("div", { class: "gallery" }, stage, n > 1 ? strip : null);
-}
-
-function zoom(m) {
-  const img = el("img", { src: m.pictures[b.picture].large, alt: "" });
-  const turn = (by) => { b.picture = (b.picture + by + m.pictures.length) % m.pictures.length; img.src = m.pictures[b.picture].large; };
-  dialog.className = "zoom";
-  dialog.replaceChildren(img);
-  const keys = (e) => { if (e.key === "ArrowLeft") turn(-1); if (e.key === "ArrowRight") turn(1); };
-  dialog.addEventListener("keydown", keys);
-  dialog.onclick = () => dialog.close();
-  dialog.onclose = () => { dialog.onclick = null; dialog.removeEventListener("keydown", keys); dialog.replaceChildren(); };
-  dialog.showModal();
 }
 
 // Builds the author's text again from a short list of harmless elements.
 const plain = new Set("P BR B STRONG I EM U S DEL SUP SUB UL OL LI BLOCKQUOTE CODE PRE HR TABLE THEAD TBODY TR TD TH".split(" "));
 const skip = new Set("SCRIPT STYLE TEMPLATE NOSCRIPT SVG MATH OBJECT EMBED FORM INPUT BUTTON SELECT TEXTAREA LINK META HEAD TITLE".split(" "));
-function clean(html, adult) {
+function clean(html, adult, title) {
   const doc = new DOMParser().parseFromString(html, "text/html"); // nothing in it runs or loads
   const address = (u) => { try { const x = new URL(u, "https://gamebanana.com/"); return x.protocol === "https:" ? x.href : x.protocol === "http:" ? x.href.replace("http:", "https:") : ""; } catch { return ""; } };
   const link = (u, kids) => el("a", { href: "#", title: u, onclick: (e) => { e.preventDefault(); const id = modID(u); if (id) guard(openPage)(id); else web(u)(); } }, kids);
@@ -456,7 +447,13 @@ function clean(html, adult) {
     return out;
   }
   for (const x of [...doc.querySelectorAll("p, div")].reverse()) if (!x.textContent.trim() && !x.querySelector("img, iframe")) x.replaceWith(doc.createElement("br"));
-  return walk(doc.body, 0);
+  const text = el("div", {}, walk(doc.body, 0));
+  text.addEventListener("click", (e) => { // a picture in the text, unless it is a link
+    if (e.target.tagName !== "IMG" || e.target.closest("a")) return;
+    const all = [...text.querySelectorAll("img")].filter((x) => !x.closest("a"));
+    view({ title, pictures: all.map((x) => ({ large: x.src })), at: all.indexOf(e.target), covered: e.target.classList.contains("blur") });
+  });
+  return text;
 }
 
 function comments(m) {
@@ -468,7 +465,7 @@ function comments(m) {
     b2.disabled = true;
     try {
       const r = await api("gb/comments?id=" + m.id + "&page=" + ++page);
-      box.append(...r.comments.map((c) => el("div", { class: "comment" }, el("div", {}, el("strong", {}, c.author), el("span", { class: "dim" }, " " + sinceText(c.added))), el("div", { class: "text" }, clean(c.text)))));
+      box.append(...r.comments.map((c) => el("div", { class: "comment" }, el("div", {}, el("strong", {}, c.author), el("span", { class: "dim" }, " " + sinceText(c.added))), el("div", { class: "text" }, clean(c.text, false, "Comment by " + c.author)))));
       if (r.more) b2.textContent = "More comments"; else b2.remove();
     } catch (x) { page--; throw x; } finally { b2.disabled = false; }
   });

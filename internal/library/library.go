@@ -443,6 +443,39 @@ func exists(p string, dirs map[string]map[string]bool) bool {
 	return dirs[d][strings.ToLower(filepath.Base(p))]
 }
 
+// Picture is a file in the mod's folder that shows what the mod looks like.
+type Picture struct {
+	Name    string `json:"name"`
+	Version int64  `json:"version"`
+}
+
+// Pictures lists the pictures that the mod manager or the author put next to the mod. Other
+// pictures there can be textures. The small one for the card only counts if there is nothing else.
+func (m *Mod) Pictures() []Picture {
+	out := []Picture{}
+	es, _ := os.ReadDir(m.Dir())
+	add := func(want func(name string) bool) {
+		for _, e := range es {
+			n := strings.ToLower(e.Name())
+			if !e.Type().IsRegular() || !slices.Contains([]string{".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}, filepath.Ext(n)) || !want(n) {
+				continue
+			}
+			if i, err := e.Info(); err == nil && i.Size() > 0 {
+				out = append(out, Picture{e.Name(), i.ModTime().UnixMilli()})
+			}
+		}
+	}
+	first := func(n string) bool { return strings.TrimSuffix(n, filepath.Ext(n)) == "preview" }
+	add(first)
+	add(func(n string) bool {
+		return !first(n) && (strings.Contains(n, "preview") || strings.Contains(n, "screenshot"))
+	})
+	if p := m.ImagePath(); len(out) == 0 && p != "" {
+		add(func(n string) bool { return n == strings.ToLower(filepath.Base(p)) })
+	}
+	return out
+}
+
 func (m *Mod) ImagePath() string {
 	for _, n := range []string{"minitile.jpg", "preview.jpg", "minitile-wide.jpg", "preview.png", "preview-01.jpg"} {
 		p := filepath.Join(m.dir, n)

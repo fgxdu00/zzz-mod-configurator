@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -279,5 +280,28 @@ func TestDatesComeFromTheModManager(t *testing.T) {
 	}
 	if m := l.Mod("Anna/Coat"); m.Added.IsZero() || m.Changed.IsZero() {
 		t.Error("a mod without mod.json has no dates")
+	}
+}
+
+func TestPicturesOfAMod(t *testing.T) {
+	l := newLab(t)
+	dir := filepath.Dir(l.coat)
+	names := func() (out []string) {
+		for _, p := range l.Mod("Anna/Coat").Pictures() {
+			out = append(out, p.Name)
+		}
+		return
+	}
+	l.put(filepath.Join(dir, "minitile.jpg"), "x")
+	l.put(filepath.Join(dir, "CoatNormalMap.jpg"), "x")
+	if got := names(); !slices.Equal(got, []string{"minitile.jpg"}) {
+		t.Error(got)
+	}
+	for _, n := range []string{"preview-02.jpg", "preview-01.jpg", "Preview.PNG", "empty preview.jpg", "preview.txt"} {
+		l.put(filepath.Join(dir, n), "x")
+	}
+	os.Truncate(filepath.Join(dir, "empty preview.jpg"), 0)
+	if got := names(); !slices.Equal(got, []string{"Preview.PNG", "preview-01.jpg", "preview-02.jpg"}) {
+		t.Error(got)
 	}
 }

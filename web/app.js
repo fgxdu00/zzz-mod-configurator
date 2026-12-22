@@ -1,4 +1,5 @@
 import { applySettings, closePage, openPage, paneItems, place as browsePlace, refreshBadges, renderBrowse, restore, size, watch } from "./browse.js";
+import { view } from "./viewer.js";
 import { $, main, dialog, el, icon, api } from "./ui.js";
 
 const toastBox = $("#toast");
@@ -183,6 +184,13 @@ function picture(m) {
     : el("span", { class: "pic" }));
 }
 
+// All pictures of an installed mod, large.
+async function viewPictures(m, list) {
+  const all = list || await api("pictures?id=" + encodeURIComponent(m.key));
+  if (!all.length) throw new Error("This mod has no pictures.");
+  view({ title: m.name, covered: state.blur && m.nsfw, pictures: all.map((p) => ({ large: "/api/picture?id=" + encodeURIComponent(m.key) + "&name=" + encodeURIComponent(p.name) + "&v=" + p.version })) });
+}
+
 const byText = (f) => (a, b) => f(a).localeCompare(f(b), undefined, { numeric: true, sensitivity: "base" });
 const byName = byText((m) => m.name), byCharacter = byText((m) => m.category), enabledFirst = (a, b) => b.active - a.active;
 // Mods without options cannot be baked, so they stay at the end in both directions.
@@ -272,6 +280,7 @@ function modMenu(e, m, after) {
   const item = (shape, text, run) => el("button", { role: "menuitem", onclick: () => { closeMenu(); guard(run)(); } }, icon(shape), text);
   const list = el("div", { class: "items context", role: "menu", "aria-label": m.name, tabindex: -1 },
     item(m.active ? "off" : "check", m.active ? "Disable" : "Enable", async () => { try { await setActive([m], !m.active); } finally { after(); } }),
+    m.image ? item("look", "View pictures", () => viewPictures(m)) : null,
     item("folder", "Open folder", () => api("open", { mod: m.id })),
     el("hr"),
     item("copy", "Copy name", async () => { await copyText(m.name); toast("Name copied."); }),
@@ -439,7 +448,7 @@ function changeSet(extra = {}) {
 }
 
 function renderMod() {
-  const { mod: m, presets, backups } = state.mod;
+  const { mod: m, presets, backups, pictures } = state.mod;
   const files = m.files.filter((f) => f.options.length || f.hotkeys.length);
   const parts = files.filter((f) => !f.off), spare = files.filter((f) => f.off);
   const redraw = () => { const y = main.scrollTop; renderMod(); main.scrollTop = y; };
@@ -512,7 +521,8 @@ function renderMod() {
   const usable = m.status !== "none";
   const leftover = parts.some((f) => f.leftoverOn.length);
 
-  const aside = el("aside", {}, picture(m),
+  const aside = el("aside", {}, pictures.length ? el("button", { class: "look-in", title: "Look closer", "aria-label": "Look at the pictures", onclick: guard(() => viewPictures(m, pictures)) },
+    picture(m), el("span", { class: "look" }, icon("look"), pictures.length > 1 ? pictures.length : null)) : picture(m),
     el("div", {}, el("strong", {}, m.category), el("p", { class: "dim" }, m.author ? "By " + m.author : "")),
     onOff(m, redraw),
     el("div", { class: "stack" },

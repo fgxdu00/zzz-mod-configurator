@@ -207,6 +207,7 @@ func writeOwnMeta(dir string, old *library.Mod, now time.Time) error {
 		}
 		meta["dateChecked"], meta["dateUpdated"] = day, day
 		delete(meta, "gbUpdated")
+		delete(meta, "gbFiles")
 	}
 	if b, err = json.MarshalIndent(meta, "", "  "); err != nil {
 		return err

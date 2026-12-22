@@ -367,7 +367,7 @@ function aside() {
   const fact = (k, v) => (v ? el("div", { class: "fact" }, el("span", { class: "dim" }, k), el("span", {}, v)) : null);
   side.replaceChildren(
     ...mine.map((x) => el("div", { class: "mine" }, el("div", {}, el("strong", {}, isOld(x, m) ? "Update available" : "Installed"), el("p", { class: "dim" }, x.category + ", " + (x.active ? "enabled" : "disabled") + (x.parts.some((p) => !p.on) ? ", " + x.parts.filter((p) => p.on).length + " of " + x.parts.length + " parts on" : ""))),
-      el("button", { onclick: guard(() => showInstalled(x.key)) }, "Show"))),
+      el("div", { class: "keys" }, isOld(x, m) ? null : el("button", { title: again, disabled: s === "busy", onclick: guard(() => reinstall(x)) }, "Reinstall"), el("button", { onclick: guard(() => showInstalled(x.key)) }, "Show")))),
     now.length || s === "installed" ? action(m, "big") : el("p", { class: "dim" }, "The author offers no file here."),
     s === "update" ? el("button", { class: "remove", onclick: guard(() => removeInstalled(m)) }, "Remove") : "",
     el("div", { class: "facts" },
@@ -483,6 +483,8 @@ function comments(m) {
 
 /* ---------- installing ---------- */
 
+export const again = "Download this mod again and put it in place of the installed one. If it has several files, you pick them again.";
+
 // Folders for characters: the ones there are, and those the site knows.
 const allFolders = (first) => [...new Map([...first, ...all(b.cats || []).filter((c) => !c.kids.length && !c.name.includes("/")).map((c) => c.name), "UI", "Other Misc"].map((c) => [c.toLowerCase(), c])).values()];
 export async function folderNames() {
@@ -491,7 +493,10 @@ export async function folderNames() {
 }
 export const enableNew = () => b.enableNew;
 
-export async function startInstall(id, fileID, known, which) {
+// Installs a mod again in place of what is there. Only a mod with several files needs a question.
+export const reinstall = (m) => startInstall(modID(m.url), 0, null, m.id, true);
+
+export async function startInstall(id, fileID, known, which, again) {
   const m = b.mod?.id === id && b.mod.data || await details(id, known);
   const files = m.files.filter((f) => !f.unsafe && (!f.old || f.id === fileID)), mine = installed(id);
   if (!files.length) throw new Error("The author offers no file here that can be installed.");
@@ -499,9 +504,9 @@ export async function startInstall(id, fileID, known, which) {
   // Files for different characters of a group belong together too, and so do those that make up the installed mod.
   const old = mine.find((x) => x.id === which) || mine.find((x) => isOld(x, m)), plain = (s) => s.toLowerCase().replace(/\.[^.]*$/, "").replace(/_[0-9a-f]{5}$/, "").replace(/[\s_]+/g, " ");
   const group = all(b.cats || []).find((c) => c.name === m.category && c.kids.length)?.kids.map((c) => c.name) || [];
-  const who = files.map((f) => mentioned(f.name, group)), had = files.filter((f) => old?.parts.some((p) => plain(p.name) === plain(f.name)));
+  const who = files.map((f) => mentioned(f.name, group)), had = files.some((f) => old?.picked?.includes(f.id)) ? files.filter((f) => old.picked.includes(f.id)) : files.filter((f) => old?.parts.some((p) => plain(p.name) === plain(f.name)));
   const sets = [had, parts, who.length > 1 && who.every(Boolean) && new Set(who).size === who.length ? files : []];
-  const first = files.find((f) => f.id === fileID) || files[0], pick = new Set((!fileID && sets.find((s) => s.length > 1)) || (parts.includes(first) ? parts : [first]));
+  const first = files.find((f) => f.id === fileID) || files[0], pick = new Set((!fileID && (again && had.length ? had : sets.find((s) => s.length > 1))) || (parts.includes(first) ? parts : [first]));
   // An outdated version is the one to replace first.
   let replace = old?.id || "", named = false;
   const folders = [...new Set(state.mods.map((x) => x.category))];
@@ -522,17 +527,17 @@ export async function startInstall(id, fileID, known, which) {
         onchange: (e) => { if (e.target.checked) pick.add(f); else pick.delete(f); if (!named) title.value = suggest(); ok.disabled = !pick.size; },
       }), el("span", {}, el("span", { class: "fname" }, f.name), f.note ? el("span", { class: "dim" }, f.note) : null, el("span", { class: "dim" }, size(f.size) + ", " + sinceText(f.added))))))
       : el("p", { class: "dim" }, first.name + ", " + size(first.size)),
-    mine.length ? el("fieldset", {}, el("legend", {}, "You have this mod already"),
+    mine.length && !again ? el("fieldset", {}, el("legend", {}, "You have this mod already"),
       mine.map((x) => radio("old", x.id, x.id === replace, () => { replace = x.id; swap(); }, "Replace " + x.category + " / " + x.name)),
       radio("old", "", !replace, () => { replace = ""; swap(); }, "Install next to it")) : null,
     fresh, kept);
   swap();
   let ok;
-  const yes = await new Promise((done) => show(true, m.name, body, (close) => [
-    el("button", { onclick: () => close(false) }, "Cancel"), ok = el("button", { class: "main", autofocus: true, onclick: () => close(true) }, "Install")], done));
+  const yes = again && files.length === 1 || await new Promise((done) => show(true, again ? "Reinstall " + old.name : m.name, body, (close) => [
+    el("button", { onclick: () => close(false) }, "Cancel"), ok = el("button", { class: "main", autofocus: true, onclick: () => close(true) }, again ? "Reinstall" : "Install")], done));
   if (!yes) return;
   if (!replace && on.checked !== b.enableNew) { b.enableNew = on.checked; api("browse", { enableNew: b.enableNew }).catch(() => {}); }
-  await api("install", { mod: id, files: [...pick].map((f) => f.id), name: title.value, category: folder.value, on: on.checked, replace });
+  await api("install", { mod: id, files: [...pick].map((f) => f.id), name: title.value, category: folder.value, on: on.checked, replace, again: Boolean(again) });
   watch();
 }
 
@@ -564,8 +569,8 @@ export async function watch() {
       }
       for (const d of done) {
         api("downloads/drop", { id: d.id }).catch(() => {});
-        if (d.on && checkParts(d.key, d.name + (d.update ? " is updated." : " is installed."))) continue;
-        toast(d.name + (d.update ? " is updated" : d.mod < 0 ? " is added" : " is installed") + (d.on ? ". Press F10 in game." : d.update ? "." : " and disabled.") + (d.leftOut ? " Left out " + d.leftOut.length + (d.leftOut.length === 1 ? " program." : " programs.") : ""),
+        if (d.on && checkParts(d.key, d.name + (d.again ? " is reinstalled." : d.update ? " is updated." : " is installed."))) continue;
+        toast(d.name + (d.again ? " is reinstalled" : d.update ? " is updated" : d.mod < 0 ? " is added" : " is installed") + (d.on ? ". Press F10 in game." : d.update ? "." : " and disabled.") + (d.leftOut ? " Left out " + d.leftOut.length + (d.leftOut.length === 1 ? " program." : " programs.") : ""),
           { label: "Show", run: guard(() => showInstalled(d.key)) });
       }
       const open = ds.filter((d) => d.state !== "done");

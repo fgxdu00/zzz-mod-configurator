@@ -1,4 +1,4 @@
-import { applySettings, closePage, findFor, openPage, paneItems, place as browsePlace, refreshBadges, renderBrowse, restore, size, watch } from "./browse.js";
+import { again, applySettings, closePage, findFor, openPage, paneItems, place as browsePlace, refreshBadges, reinstall, renderBrowse, restore, size, watch } from "./browse.js";
 import { loaderSettings, refreshLoader, startPlay } from "./play.js";
 import { view } from "./viewer.js";
 import { addMod } from "./add.js";
@@ -298,6 +298,7 @@ function modMenu(e, m, after) {
     item(m.active ? "off" : "check", m.active ? "Disable" : "Enable", async () => { try { await setActive([m], !m.active); } finally { after(); } }),
     hasUpdate(m) ? item("download", "Update", () => update(m)) : null,
     m.image ? item("look", "View pictures", () => viewPictures(m)) : null,
+    isOwn(m) || hasUpdate(m) ? null : item("refresh", "Reinstall", () => reinstall(m)),
     isOwn(m) ? null : item("browse", "Open mod page", () => openPage(modID(m.url))),
     item("folder", "Open folder", () => api("open", { mod: m.id })),
     el("hr"),
@@ -615,6 +616,7 @@ function renderMod() {
         const id = /^https:\/\/gamebanana\.com\/mods\/(\d+)/.exec(m.url)?.[1];
         if (!id) await api("open", { mod: m.id, what: "page" }); else if (await leave()) await openPage(Number(id));
       }) }, "Open mod page") : null,
+      isOwn(m) || hasUpdate(m) ? null : el("button", { title: again, onclick: guard(async () => { if (await leave()) await reinstall(m); }) }, "Reinstall"),
       isOwn(m) ? el("button", { title: "Replace it with a newer version from your own files", onclick: guard(async () => { if (await leave()) await addMod(m); }) }, "Add newer version") : null,
       el("button", { class: "remove", title: "Take this mod out of the mods folder. History can bring it back.", onclick: guard(async () => {
         if (!(await leave())) return;

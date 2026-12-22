@@ -29,6 +29,7 @@ type InstallRequest struct {
 	Category string `json:"category"` // character folder
 	On       bool   `json:"on"`
 	Replace  string `json:"replace"` // the installed mod that this one replaces
+	Again    bool   `json:"again"`   // it is a reinstall, not an update
 }
 
 // Download is one install, from waiting in line to done.
@@ -44,6 +45,7 @@ type Download struct {
 	Key      string   `json:"key,omitempty"` // the installed mod
 	On       bool     `json:"on"`
 	Update   bool     `json:"update"`
+	Again    bool     `json:"again"`
 	Entry    string   `json:"entry,omitempty"` // in the history
 	LeftOut  []string `json:"leftOut,omitempty"`
 
@@ -109,7 +111,7 @@ func (a *App) Install(r InstallRequest) (*Download, error) {
 	q.list = slices.DeleteFunc(q.list, same) // a new try replaces the failed one
 	q.next++
 	ctx, stop := context.WithCancel(context.Background())
-	d := &Download{ID: q.next, Mod: r.Mod, Name: r.Name, Category: r.Category, State: "waiting", On: r.On, Update: r.Replace != "", want: r, stop: stop}
+	d := &Download{ID: q.next, Mod: r.Mod, Name: r.Name, Category: r.Category, State: "waiting", On: r.On, Update: r.Replace != "", Again: r.Again && r.Replace != "", want: r, stop: stop}
 	q.list = append(q.list, d)
 	go a.run(ctx, d, func(set func(func())) error { return a.install(ctx, d, set) })
 	out := *d
@@ -218,7 +220,7 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 		if old == nil || !keepPictures(oldDir, tmp) {
 			a.pictures(ctx, tmp, mod.Pictures)
 		}
-		return writeMeta(tmp, oldDir, mod, time.Now())
+		return writeMeta(tmp, oldDir, mod, d.want.Files, time.Now())
 	}, set)
 }
 
@@ -266,7 +268,9 @@ func (a *App) place(ctx context.Context, d *Download, tmp string, finish func(ol
 			return errors.New("the mod to replace is not in the mods folder any more")
 		}
 		category, name, on = old.Category, old.Folder(), old.Active
-		title = "Updated "
+		if title = "Updated "; r.Again {
+			title = "Reinstalled "
+		}
 		swap.Out, swap.Kept = old.ID, a.keptName()
 	} else {
 		category = a.categoryFolder(category)
@@ -526,7 +530,7 @@ func keepPictures(old, dir string) bool {
 }
 
 // writeMeta writes the mod.json that FlairX keeps in every mod, so it shows the author and finds updates.
-func writeMeta(dir, old string, mod *gamebanana.Mod, now time.Time) error {
+func writeMeta(dir, old string, mod *gamebanana.Mod, files []int, now time.Time) error {
 	day := func(t time.Time) string { return t.Format(time.DateOnly) }
 	meta := map[string]any{"character": "other", "modBroken": false, "statusKeeperSync": true, "syncMethod": "classic", "dateAdded": day(now)}
 	if b, err := os.ReadFile(filepath.Join(old, "mod.json")); old != "" && err == nil {
@@ -535,6 +539,7 @@ func writeMeta(dir, old string, mod *gamebanana.Mod, now time.Time) error {
 	meta["author"], meta["url"], meta["isNSFW"] = mod.Author, mod.URL, mod.Adult
 	meta["dateChecked"], meta["dateUpdated"] = day(now), day(now)
 	meta["gbChangeDate"], meta["gbUpdated"] = day(time.Unix(mod.Updated, 0)), mod.Updated
+	meta["gbFiles"] = files
 	if meta["version"] = mod.Version; mod.Version == "" {
 		meta["version"] = " "
 	}

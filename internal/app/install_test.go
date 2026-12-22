@@ -212,6 +212,24 @@ func TestUpdateAndUndo(t *testing.T) {
 	}
 }
 
+func TestReinstall(t *testing.T) {
+	a, _, _ := shop(t)
+	first := finish(t, a, InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "Anna", On: true})
+	dir := a.Mod(first.Key).Dir()
+	os.WriteFile(filepath.Join(dir, "broken.txt"), nil, 0o644)
+	d := finish(t, a, InstallRequest{Mod: 77, Files: []int{700}, Name: "x", Category: "y", Replace: first.Key, Again: true})
+	m := a.Mod(first.Key)
+	if d.State != "done" || !d.Again || d.Key != first.Key || !gone(dir, "broken.txt") || len(m.Picked) != 1 || m.Picked[0] != 700 {
+		t.Fatalf("%+v %+v", d, m)
+	}
+	if h, _ := a.Store.History(); h[0].Title != "Reinstalled Coat" {
+		t.Error(h[0].Title)
+	}
+	if err := a.Undo(d.Entry, false); err != nil || gone(dir, "broken.txt") {
+		t.Error("undo", err)
+	}
+}
+
 func TestInstallProblems(t *testing.T) {
 	a, s, mods := shop(t)
 	r := InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "Anna"}

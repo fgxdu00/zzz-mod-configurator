@@ -16,6 +16,8 @@ It never deletes any part of a mod.
   mod's page replaces it, and History brings the old one back.
 - **Parts**: many mods hold several parts, such as one per character. Switch a single part off and use another mod in its
   place. The app offers this when two mods clash, and an update keeps the part off.
+- **Reinstall** a mod with one click, on its page, in the right-click menu or in Browse. If it has several files, you tick
+  the ones you want. The old one is replaced, and History can bring it back.
 - **Remove** a mod, on its card, its page, in the right-click menu or in Browse. It leaves the mods folder; History can bring it back.
 - **Look closer** at a mod's pictures: zoom with the wheel, drag, fit, actual size, rotate, next and previous.
 - **Enable or disable** mods, with a switch on every mod.

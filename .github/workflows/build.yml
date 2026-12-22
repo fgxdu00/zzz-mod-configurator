@@ -129,7 +129,7 @@ jobs:
           go build -o "$game\ZenlessZoneZero.exe" ./internal/xxmi/testdata/game
           $app = Start-Process "dist\ZZZ Mod Configurator.exe" -ArgumentList "-no-window", "-mods", "`"$t\Other`"", "-data", "`"$t\app\data`"" -RedirectStandardOutput "$t\url.txt" -PassThru
           Start-Sleep 5
-          $url = (Get-Content "$t\url.txt")[0]; $api = ([uri]$url).GetLeftPart("Authority") + "/api"
+          $url = "$(Get-Content "$t\url.txt")".Trim(); $api = ($url -split "\?")[0] + "api"
           Invoke-WebRequest $url -SessionVariable web | Out-Null
           function Send($path, $body) { Invoke-RestMethod "$api/$path" -Method Post -WebSession $web -Headers @{ "X-ZMC" = "1" } -Body ($body | ConvertTo-Json) | Out-Null }
           for ($try = 1; ; $try++) {

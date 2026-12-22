@@ -1,4 +1,5 @@
 import { applySettings, closePage, findFor, openPage, paneItems, place as browsePlace, refreshBadges, renderBrowse, restore, size, watch } from "./browse.js";
+import { loaderSettings, refreshLoader, startPlay } from "./play.js";
 import { view } from "./viewer.js";
 import { $, main, dialog, el, icon, api, mentioned } from "./ui.js";
 
@@ -74,8 +75,9 @@ addEventListener("focus", sync);
 /* ---------- a new version of the app ---------- */
 
 async function checkUpdate() {
-  try { $("#update").hidden = !(await api("update")).ready; } catch { /* the app is closing */ }
+  try { $("#update").hidden = !(await api("update")).ready; await refreshLoader(); } catch { /* the app is closing */ }
 }
+startPlay();
 checkUpdate();
 setInterval(checkUpdate, 5000);
 $("#update").addEventListener("click", guard(async () => {
@@ -145,7 +147,7 @@ addEventListener("keydown", (e) => {
 const pending = () => state.hide !== null || Object.values(state.edits).some((e) =>
   Object.keys(e.values).length + Object.keys(e.bindings).length + Object.keys(e.hotkeyOn).length);
 
-function leave() {
+export function leave() {
   if (!state.mod || !pending()) return Promise.resolve(true);
   return ask("Leave without saving?", "Your changes to this mod are not saved yet.", "Leave");
 }
@@ -775,7 +777,7 @@ export function show(small, title, body, footer, done) {
   dialog.showModal();
   return close;
 }
-const ask = (title, text, yes) => new Promise((done) =>
+export const ask = (title, text, yes) => new Promise((done) =>
   show(true, title, el("p", {}, text), (close) => [el("button", { onclick: () => close(false) }, "Cancel"),
     el("button", { class: "main", onclick: () => close(true) }, yes)], (v) => done(Boolean(v))));
 
@@ -892,9 +894,9 @@ async function renderHistory() {
 /* ---------- settings ---------- */
 
 async function renderSettings() {
-  const [{ settings, dataDir }, kept] = await Promise.all([api("settings"), api("kept")]);
+  const [{ settings, dataDir }, kept, loader] = await Promise.all([api("settings"), api("kept"), loaderSettings()]);
   const dir = el("input", { type: "text", value: settings.modsDir, "aria-label": "Mods folder", placeholder: "Paste the path of your mod manager or Mods folder" });
-  main.replaceChildren(el("div", { class: "page" }, el("h2", {}, "Settings"),
+  main.replaceChildren(el("div", { class: "page" }, el("h2", {}, "Settings"), loader,
     el("form", {
       class: "setting", onsubmit: guard(async (e) => {
         e.preventDefault(); await api("folder", { dir: dir.value }); await load(); state.view = "mods"; await render();

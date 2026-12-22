@@ -52,6 +52,9 @@ func run(place update.Place, mods, data, addr, site string, headless bool) (agai
 			return false, err
 		}
 	}
+	if data, err = filepath.Abs(data); err != nil {
+		return false, err
+	}
 	st, err := store.Open(data)
 	if err != nil {
 		return false, fmt.Errorf("the data folder %s cannot be used: %w", data, err)

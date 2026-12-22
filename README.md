@@ -29,9 +29,20 @@ within a few seconds, with their pictures.
 
 You see every changed line before it is saved. After saving, press F10 in game.
 
+## XXMI and the game
+
+**Set up XXMI** installs the official [XXMI Launcher](https://github.com/SpectrumQT/XXMI-Launcher), its library and
+[ZZMI](https://github.com/leotorrez/ZZMI-Package) (all GPLv3, downloaded from their release pages and checked by signature)
+into `XXMI` next to the app. It can copy the mods of another manager, with what is on or off, the looks saved in game and
+XXMI's settings. The other manager's folder is only read.
+
+**Play** opens the launcher, or starts the game right away with **Skip XXMI launcher** in Settings. The launcher updates
+XXMI and ZZMI, as it always does. That covers the loader. A mod whose model changed in a game update needs a new
+version from its author; Browse shows which mods have one.
+
 ## Start
 
-Open `ZZZ Mod Configurator.exe`. In Settings, paste the path of the mod manager or of the `Mods` folder.
+Open `ZZZ Mod Configurator.exe` and press **Set up XXMI**. To only edit the mods of another manager, paste its path in Settings instead.
 The window needs Microsoft Edge WebView2, which is part of Windows 11. Without it the app opens in the browser.
 
 ## Update
@@ -76,5 +87,6 @@ To also test on copies of real mods: `ZMC_LAB=<folder with copies> go test ./int
 | `internal/store` | settings, presets, history |
 | `internal/gamebanana` | reads GameBanana, downloads files |
 | `internal/unpack` | takes mods out of archives safely |
+| `internal/xxmi` | installs and starts XXMI, copies mods into it |
 | `internal/update` | puts a new version in place of the old one |
 | `internal/server`, `web` | the window |

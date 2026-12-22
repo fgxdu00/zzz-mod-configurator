@@ -17,18 +17,29 @@ import (
 	"github.com/fgxdu00/zzz-mod-configurator/internal/keys"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/library"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/store"
+	"github.com/fgxdu00/zzz-mod-configurator/internal/xxmi"
 )
 
 type App struct {
 	mu    sync.Mutex
 	Store *store.Store
 	GB    *gamebanana.Client
+	XXMI  *xxmi.Home
 	lib   *library.Library
 	queue queue
+	setup setup
 }
 
 func New(s *store.Store) *App {
-	return &App{Store: s, GB: gamebanana.New(), queue: queue{slots: make(chan struct{}, 2)}}
+	return &App{Store: s, XXMI: xxmi.At(home(s.Dir)), GB: gamebanana.New(), queue: queue{slots: make(chan struct{}, 2)}}
+}
+
+// home is where XXMI and the mods go: next to the app's data folder.
+func home(data string) string {
+	if strings.EqualFold(filepath.Base(data), "data") {
+		data = filepath.Dir(data)
+	}
+	return filepath.Join(data, "XXMI")
 }
 
 type FileEdit struct {
@@ -67,10 +78,10 @@ type Plan struct {
 
 var ErrNoFolder = errors.New("no mods folder chosen yet")
 
-// SetFolder accepts the Mods folder itself or a folder above it, such as the mod manager's.
-func (a *App) SetFolder(dir string) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+var errNoMods = errors.New("there is no ZZMI Mods folder at that path")
+
+// findMods accepts the Mods folder itself or a folder above it, such as the mod manager's.
+func findMods(dir string) string {
 	dir = strings.Trim(strings.TrimSpace(dir), `"`)
 	for _, sub := range []string{"app/XXMI/ZZMI/Mods", "XXMI/ZZMI/Mods", "ZZMI/Mods", "Mods", ""} {
 		p := filepath.Join(dir, filepath.FromSlash(sub))
@@ -81,17 +92,28 @@ func (a *App) SetFolder(dir string) error {
 		if sub == "" && !strings.EqualFold(filepath.Base(p), "Mods") {
 			break
 		}
-		set, err := a.Store.Settings()
-		if err != nil {
-			return err
-		}
-		set.ModsDir = p
-		if err := a.Store.SaveSettings(set); err != nil {
-			return err
-		}
-		return a.scan()
+		return p
 	}
-	return fmt.Errorf("there is no ZZMI Mods folder at that path")
+	return ""
+}
+
+// SetFolder changes which mods the app shows.
+func (a *App) SetFolder(dir string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p := findMods(dir)
+	if p == "" {
+		return errNoMods
+	}
+	set, err := a.Store.Settings()
+	if err != nil {
+		return err
+	}
+	set.ModsDir = p
+	if err := a.Store.SaveSettings(set); err != nil {
+		return err
+	}
+	return a.scan()
 }
 
 func (a *App) scan() error {
@@ -145,6 +167,9 @@ func (a *App) Stop(f func() error) error {
 		if d.State != "failed" && d.State != "done" {
 			return errors.New("a mod is being installed. Try again when it is ready")
 		}
+	}
+	if a.settingUp() {
+		return errors.New("the setup is still under way. Try again when it is done")
 	}
 	a.mu.Lock()
 	err := f()

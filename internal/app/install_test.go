@@ -251,7 +251,9 @@ func TestInstallProblems(t *testing.T) {
 	}
 	time.Sleep(50 * time.Millisecond)
 	a.Drop(d.ID)
-	time.Sleep(50 * time.Millisecond)
+	for end := time.Now().Add(5 * time.Second); len(a.queue.slots) != 0 && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if len(a.queue.slots) != 0 {
 		t.Error("cancelling does not stop the download")
 	}

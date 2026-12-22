@@ -202,6 +202,32 @@ func (s *Server) routes() http.Handler {
 		reply(w, map[string]any{"settings": v, "dataDir": a.Store.Dir}, err)
 	})
 
+	mux.HandleFunc("GET /api/xxmi", func(w http.ResponseWriter, r *http.Request) {
+		v, err := a.Loader()
+		reply(w, v, err)
+	})
+	mux.HandleFunc("GET /api/xxmi/look", func(w http.ResponseWriter, r *http.Request) {
+		v, err := a.Look(r.Context(), r.URL.Query().Get("dir"))
+		reply(w, v, err)
+	})
+	mux.HandleFunc("POST /api/xxmi/setup", post(func(in struct {
+		Install bool
+		From    string
+	}) (any, error) {
+		return none{}, a.SetUp(in.Install, in.From)
+	}))
+	mux.HandleFunc("POST /api/xxmi/stop", post(func(none) (any, error) { a.StopSetUp(); return none{}, nil }))
+	mux.HandleFunc("POST /api/xxmi/check", post(func(none) (any, error) { return none{}, a.CheckXXMI() }))
+	mux.HandleFunc("POST /api/xxmi/own", post(func(none) (any, error) { return none{}, a.UseOwn() }))
+	mux.HandleFunc("POST /api/xxmi/skip", post(func(in struct{ On bool }) (any, error) {
+		v, err := a.Store.Settings()
+		if err != nil {
+			return nil, err
+		}
+		v.SkipLauncher = in.On
+		return none{}, a.Store.SaveSettings(v)
+	}))
+	mux.HandleFunc("POST /api/play", post(func(in struct{ Update bool }) (any, error) { return none{}, a.Play(in.Update) }))
 	mux.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]bool{"ready": s.Update.Ready()}, nil)
 	})
@@ -290,6 +316,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/open", post(func(in struct{ Mod, What string }) (any, error) {
 		if in.What == "data" {
 			return none{}, s.Open(a.Store.Dir)
+		}
+		if in.What == "xxmi" {
+			return none{}, s.Open(a.XXMI.Dir)
 		}
 		if in.What == "kept" {
 			return none{}, s.Open(filepath.Join(a.Store.Dir, "kept"))

@@ -21,6 +21,8 @@ type Settings struct {
 	Sort     string `json:"sort,omitempty"`
 	Reverse  bool   `json:"reverse,omitempty"`
 
+	SkipLauncher bool `json:"skipLauncher,omitempty"` // start the game without the window of XXMI
+
 	BrowseSort string `json:"browseSort,omitempty"`
 	HideAdult  bool   `json:"hideAdult,omitempty"`
 	EnableNew  bool   `json:"enableNew,omitempty"` // switch new mods on right after installing

@@ -44,6 +44,10 @@ p { margin: 0; }
 .pane button:hover { background: #ffffff0c; }
 .pane button[aria-current=page] { background: #ffffff12; }
 .pane button[aria-current=page]::before { content: ""; position: absolute; left: 0; top: 25%; bottom: 25%; width: 3px; border-radius: 2px; background: var(--accent); }
+#play { background: var(--raise); margin-bottom: 8px; padding-block: 9px; font-weight: 600; }
+.pane #play:hover { background: #404040; }
+.pane #play.ready { background: var(--accent); color: var(--on-accent); }
+.pane #play.ready:hover { background: #9acbe9; }
 #cats { flex: 1; overflow: auto; min-height: 0; border-block: 1px solid var(--line); margin-block: 6px; padding-block: 6px; }
 #cats button { padding-block: 5px; justify-content: space-between; }
 #cats .cat { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -159,6 +163,9 @@ details summary { cursor: pointer; color: var(--dim); padding: 6px 0; }
 .setting { display: grid; gap: 8px; padding: 18px 0; border-top: 1px solid var(--line); }
 .setting > .line { display: flex; gap: 10px; }
 .setting > .line input { flex: 1; }
+.line.wide input { width: 100%; }
+.setting > .line.wrap { flex-wrap: wrap; align-items: center; }
+.check + .line { margin-block: 8px 6px; }
 
 /* Dialogs */
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0; box-shadow: 0 24px 60px #000a; width: min(820px, 92vw); max-height: 86vh; }

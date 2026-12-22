@@ -36,6 +36,14 @@ export function icon(name) {
   return s;
 }
 
+// Finds the one name that a text mentions, by a word that no other name has.
+export function mentioned(text, names) {
+  const used = new Map(), t = text.toLowerCase(), words = (n) => new Set(n.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 3));
+  for (const n of names) for (const w of words(n)) used.set(w, (used.get(w) || 0) + 1);
+  const hits = names.filter((n) => [...words(n)].some((w) => used.get(w) === 1 && t.includes(w)));
+  return hits.length === 1 ? hits[0] : null;
+}
+
 export async function api(path, body) {
   let r;
   try {

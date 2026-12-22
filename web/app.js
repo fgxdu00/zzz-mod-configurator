@@ -1,6 +1,6 @@
-import { applySettings, closePage, openPage, paneItems, place as browsePlace, refreshBadges, renderBrowse, restore, size, watch } from "./browse.js";
+import { applySettings, closePage, findFor, openPage, paneItems, place as browsePlace, refreshBadges, renderBrowse, restore, size, watch } from "./browse.js";
 import { view } from "./viewer.js";
-import { $, main, dialog, el, icon, api } from "./ui.js";
+import { $, main, dialog, el, icon, api, mentioned } from "./ui.js";
 
 const toastBox = $("#toast");
 
@@ -11,11 +11,11 @@ export const state = {
 };
 
 let toastTimer;
-export function toast(text, action, bad) {
+export function toast(text, action, bad, time) {
   clearTimeout(toastTimer);
   toastBox.replaceChildren(el("span", { class: bad ? "bad" : "" }, text),
     action ? el("button", { onclick: () => { toastBox.replaceChildren(); action.run(); } }, action.label) : "");
-  toastTimer = setTimeout(() => toastBox.replaceChildren(), bad ? 12000 : 9000);
+  toastTimer = setTimeout(() => toastBox.replaceChildren(), time || (bad ? 12000 : 9000));
 }
 export const guard = (f) => async (...a) => {
   try { await f(...a); } catch (e) {
@@ -335,9 +335,72 @@ async function setActive(mods, on) {
   }
   renderPane();
   if (problem) throw problem;
+  const clash = on && keys.size === 1 && partInTheWay(mods[0].key);
+  if (clash) { offerPart(mods[0].name + " is enabled.", clash); return; }
   const n = keys.size, what = n === 1 ? mods[0].name + " is" : n + " mods are";
   toast(what + (on ? " enabled." : " disabled.") + " Press F10 in game.");
 }
+
+/* ---------- parts of a mod ---------- */
+
+// Switches one part of a mod, such as one character of a set.
+export async function setPart(mod, part, on, name) {
+  if (state.mod && pending()) throw new Error("Save or discard your changes first.");
+  try { await api("part", { mod, part, on }); } finally {
+    await load();
+    refreshBadges();
+    if (state.mod) {
+      const y = main.scrollTop;
+      await fetchMod(state.mod.mod.key);
+      renderPane();
+      renderMod();
+      main.scrollTop = y;
+    } else if (state.view === "mods") state.refill(); else if (state.view === "conflicts") await render();
+  }
+  toast(name + (on ? " is switched on." : " is switched off.") + " Press F10 in game.");
+}
+
+// A part of another enabled mod that changes the same thing as this mod.
+function partInTheWay(key) {
+  const me = state.mods.find((m) => m.key === key);
+  if (!me?.active) return null;
+  for (const c of state.conflicts) {
+    if (c.kind !== "part" || c.severity !== "high" || !c.parties.some((p) => p.mod === me.id)) continue;
+    const other = c.parties.find((p) => p.mod !== me.id);
+    if (other?.part) return other;
+  }
+  return null;
+}
+function offerPart(text, p) {
+  toast(text + " " + p.partName + " in " + p.name + " changes the same thing.", { label: "Switch that part off", run: guard(() => setPart(p.mod, p.part, false, p.partName)) }, false, 30000);
+}
+// After an install that is enabled right away.
+export function checkParts(key, text) {
+  const clash = partInTheWay(key);
+  if (clash) offerPart(text, clash);
+  return Boolean(clash);
+}
+
+function partSection(m) {
+  if (!m.parts.length) return null;
+  const folders = [...new Set(state.mods.map((x) => x.category))];
+  return el("section", {}, el("h3", {}, "Parts"),
+    el("p", { class: "dim" }, "Switch a part off to use another mod in its place. In some mods the parts need each other, so if something looks wrong, switch it on again."),
+    m.parts.map((p) => {
+      const own = p.on ? null : mentioned(p.name, folders);
+      return el("div", { class: "part" + (p.on ? "" : " is-off") },
+        el("button", { class: "switch", role: "switch", "aria-checked": String(p.on), "aria-label": p.name + " on", title: p.on ? "Switch off" : "Switch on",
+          onclick: guard(async (e) => {
+            e.currentTarget.disabled = true;
+            const at = m.parts.indexOf(p);
+            try { await setPart(m.id, p.path, !p.on, p.name); } finally { renderPart(at); }
+          }) }, el("span", { class: "track" }), el("span", {}, p.name)),
+        p.on ? null : el("div", { class: "keys" },
+          own && own !== m.category ? el("button", { onclick: guard(() => go("mods", own)) }, "Your " + own + " mods") : null,
+          el("button", { onclick: guard(async () => { if (await leave()) await findFor(p.name, m.category); }) }, "Find another mod")));
+    }));
+}
+const renderPart = (i) => { const n = document.querySelectorAll(".part .switch")[i]; if (n) { n.disabled = false; n.focus({ preventScroll: true }); } };
 
 function onOff(m, after) {
   return el("button", {
@@ -387,7 +450,7 @@ function renderMods() {
 
   function card(m) {
     const picked = state.picked.has(m.id), words = el("span", { class: "words" }, el("span", { class: "name", title: m.name }, m.name),
-      el("span", { class: "state" }, el("span", { class: m.lost ? "bad" : null }, m.lost ? "Lost its bake" : statusText[m.status]),
+      el("span", { class: "state" }, el("span", { class: m.lost ? "bad" : null }, m.lost ? "Lost its bake" : m.parts.some((p) => !p.on) ? m.parts.filter((p) => p.on).length + " of " + m.parts.length + " parts on" : statusText[m.status]),
         state.sort === "added" || state.sort === "changed" ? el("span", {}, new Date(m[state.sort]).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })) : null));
     const box = { class: "card" + (picked ? " picked" : "") + (m.active ? "" : " off"), oncontextmenu: (e) => modMenu(e, m, fill) };
     if (state.selecting) {
@@ -552,6 +615,7 @@ function renderMod() {
       el("button", { onclick: guard(() => review([{ mod: m.id, restore: true }], () => {})) }, "Put my look back")) : null,
     leftover ? el("div", { class: "note" }, el("span", {}, "The game can still load old values over this bake."),
       el("button", { onclick: save({ bake: true }) }, "Finish the bake")) : null,
+    partSection(m),
     parts.some((f) => f.options.length) ? el("section", {}, el("h3", {}, "Look"),
       el("p", { class: "dim" }, "Numbers are the same steps the mod's hotkeys go through."), options(parts)) : null,
     parts.some((f) => f.hotkeys.length) ? el("section", {}, el("h3", {}, "Hotkeys"),
@@ -788,6 +852,7 @@ function renderConflicts() {
       : el("ul", {}, c.parties.map((p) => el("li", {}, el("span", {}, p.name, p.what ? el("span", { class: "dim" }, "  " + p.what + (p.hotkey ? ", " + p.hotkey : "")) : null,
         p.always ? el("span", { class: "tag" }, "always on") : null),
         el("span", { class: "keys" },
+          c.kind === "part" && p.part ? el("button", { onclick: guard(() => setPart(p.mod, p.part, false, p.partName)) }, "Only switch off " + p.partName) : null,
           c.kind === "part" ? el("button", { onclick: guard(async () => { await setActive(state.mods.filter((m) => m.id === p.mod), false); await render(); }) }, "Disable") : null,
           el("button", { onclick: guard(() => openMod(p.mod, p)) }, p.what ? "Change key" : "Open mod"))))),
     c.items.length ? el("details", {}, el("summary", {}, "Details (" + c.items.length + ")"), el("div", { class: "items" }, c.items.map((i) => el("div", {}, i)))) : null);

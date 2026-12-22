@@ -172,6 +172,62 @@ func (a *App) SetActive(ids []string, on bool) error {
 	return errors.Join(append(errs, a.scan())...)
 }
 
+// SetPart switches one part of a mod on or off, with the same kind of name as a whole mod.
+func (a *App) SetPart(id, part string, on bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.scan(); err != nil {
+		return err
+	}
+	m := a.lib.Find(id)
+	if m == nil {
+		return errors.New("that mod is not in the mods folder any more")
+	}
+	i := slices.IndexFunc(m.Parts, func(p library.Part) bool { return library.PartKey(p.Path) == library.PartKey(part) })
+	if i < 0 {
+		return errors.New("that part is not in the mod any more")
+	}
+	p, lost := m.Parts[i], m.Lost
+	if p.On == on {
+		return nil
+	}
+	if err := switchPart(m.Dir(), p.Path, on); err != nil {
+		return fmt.Errorf("%s: %w", p.Name, err)
+	}
+	if err := a.scan(); err != nil {
+		return err
+	}
+	// Without its baked part a mod looks as if it had lost the bake.
+	recs, err := a.Store.Records()
+	if err != nil {
+		return err
+	}
+	if m = a.lib.Find(m.ID); m != nil && !lost {
+		if r, ok := recs[m.Key]; ok {
+			r.Baked, m.Lost = m.Status == "baked" || m.Status == "partial", false
+			recs[m.Key] = r
+			return a.Store.SaveRecords(recs)
+		}
+	}
+	return nil
+}
+
+func switchPart(dir, part string, on bool) error {
+	from := filepath.Join(dir, filepath.FromSlash(part))
+	name := library.Clean(filepath.Base(from))
+	if !on {
+		name = library.OffPrefix + name
+	}
+	to := filepath.Join(filepath.Dir(from), name)
+	if _, err := os.Lstat(to); err == nil {
+		return fmt.Errorf("it cannot be switched, because there already is something named %s", name)
+	}
+	if err := rename(from, to); err != nil {
+		return fmt.Errorf("it cannot be switched now, because another program is using its files. Try again in a moment (%w)", err)
+	}
+	return nil
+}
+
 func (a *App) rename(m *library.Mod, on bool) error {
 	name := m.Folder()
 	if !on {
@@ -288,7 +344,7 @@ func (a *App) planFile(m *library.Mod, f *library.File, c ModChange, rec store.R
 				ch.Hide = &yes
 			}
 			for _, o := range f.Options {
-				v, ok := rec.Values[strings.ToLower(f.Rel)][o.Var]
+				v, ok := rec.Values[strings.ToLower(library.CleanRel(f.Rel))][o.Var]
 				if ok && (o.Kind == "number" || slices.Contains(o.Values, v)) {
 					ch.Values[o.Var] = v
 				} else if ok {
@@ -503,7 +559,10 @@ func (a *App) remember(files []*FilePlan) error {
 				vals[o.Var] = o.Current
 			}
 			if len(vals) > 0 {
-				r.Values[strings.ToLower(f.Rel)] = vals
+				k := strings.ToLower(library.CleanRel(f.Rel))
+				if _, twice := r.Values[k]; !twice || !f.Off {
+					r.Values[k] = vals
+				}
 			}
 		}
 		recs[m.Key] = r

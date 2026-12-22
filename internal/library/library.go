@@ -87,6 +87,7 @@ type Mod struct {
 	Status   string  `json:"status"`       // baked, partial, open, none
 	Lost     bool    `json:"lost"`         // was baked by this app, but an update replaced the file
 	Files    []*File `json:"files"`
+	Parts    []Part  `json:"parts"` // none if the mod is in one piece
 
 	Added   time.Time `json:"added"`
 	Changed time.Time `json:"changed"` // the newest config, or the update date from the mod manager
@@ -223,7 +224,7 @@ func (lib *Library) readMod(cat, folder string) *Mod {
 	for _, f := range m.Files {
 		lib.describe(m, f)
 	}
-	m.Status = status(m)
+	m.Status, m.Parts = status(m), parts(m.Files)
 	return m
 }
 
@@ -252,7 +253,7 @@ func readFile(root, p string) *File {
 		Options: []Option{}, Hotkeys: []Hotkey{}, Credits: []string{}, Missing: []string{}, LeftoverOn: []string{},
 	}
 	for _, part := range strings.Split(f.Rel, "/") {
-		f.Off = f.Off || len(part) >= 8 && strings.EqualFold(part[:8], "DISABLED")
+		f.Off = f.Off || off(part)
 	}
 	f.model = f.doc.Model()
 	f.Edited = f.doc.Edited()
@@ -494,6 +495,11 @@ func (m *Mod) Folder() string { return Clean(filepath.Base(m.dir)) }
 func (m *Mod) File(rel string) *File {
 	for _, f := range m.Files {
 		if strings.EqualFold(f.Rel, rel) {
+			return f
+		}
+	}
+	for _, f := range m.Files { // its part was switched since
+		if strings.EqualFold(CleanRel(f.Rel), CleanRel(rel)) {
 			return f
 		}
 	}

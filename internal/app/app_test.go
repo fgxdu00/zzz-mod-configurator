@@ -305,3 +305,61 @@ func TestPicturesOfAMod(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestSwitchOnePart(t *testing.T) {
+	l := newLab(t)
+	set := filepath.Join(l.root, "Mods", "Trio", "Set")
+	skin := func(hash string) string {
+		return "[TextureOverrideBody" + hash + "]\nhash = " + hash + "\nib = ResourceB\n"
+	}
+	l.put(filepath.Join(set, "ann", "a.ini"), skin("aaaaaaaa")+hat)
+	l.put(filepath.Join(set, "bea", "b.ini"), skin("bbbbbbbb"))
+	l.put(filepath.Join(l.root, "Mods", "Anna", "Other", "o.ini"), skin("aaaaaaaa"))
+	find := func() *library.Issue {
+		is, err := l.Conflicts()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range is {
+			if is[i].Kind == "part" && strings.Contains(is[i].Title, "Set") {
+				return &is[i]
+			}
+		}
+		return nil
+	}
+	is := find()
+	if is == nil || is.Severity != "high" || is.Parties[1].Part != "ann" || is.Parties[1].PartName != "Ann" || is.Parties[0].Part != "" {
+		t.Fatalf("%+v", is)
+	}
+	// Bake first: switching the baked part off must not look like a lost bake, and undo must still find the file.
+	yes := true
+	if _, err := l.Apply([]ModChange{{Mod: "Trio/Set", Bake: &yes}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetPart("Trio/Set", "ann", false); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(filepath.Join(set, "ann")) || gone(filepath.Join(set, "DISABLED_ann", "a.ini")) || find() != nil {
+		t.Error("the part is not off")
+	}
+	if m := l.Mod("Trio/Set"); m.Lost || !m.Active || len(m.Parts) != 2 || m.Parts[0].On || !m.Parts[1].On {
+		t.Errorf("%+v", m)
+	}
+	es, _ := l.Store.History()
+	if err := l.Undo(es[0].ID, false); err != nil {
+		t.Error("undo while the part is off:", err)
+	}
+	if err := l.SetPart("Trio/Set", "ann", true); err != nil || gone(filepath.Join(set, "ann", "a.ini")) {
+		t.Error("not on again", err)
+	}
+	// A new version keeps the switch.
+	if err := l.SetPart("Trio/Set", "bea", false); err != nil {
+		t.Fatal(err)
+	}
+	fresh := filepath.Join(t.TempDir(), "new")
+	l.put(filepath.Join(fresh, "ann", "a.ini"), "x")
+	l.put(filepath.Join(fresh, "bea_12ab3", "b.ini"), "x")
+	if err := keepSwitches(l.Mod("Trio/Set"), fresh); err != nil || gone(filepath.Join(fresh, "DISABLED_bea_12ab3", "b.ini")) || gone(filepath.Join(fresh, "ann")) {
+		t.Error("the update forgot the switch", err)
+	}
+}

@@ -207,6 +207,12 @@ func (s *Server) routes() http.Handler {
 	}) (any, error) {
 		return none{}, a.SetActive(in.Mods, in.On)
 	}))
+	mux.HandleFunc("POST /api/part", post(func(in struct {
+		Mod, Part string
+		On        bool
+	}) (any, error) {
+		return none{}, a.SetPart(in.Mod, in.Part, in.On)
+	}))
 	mux.HandleFunc("POST /api/undo", post(func(in struct {
 		ID    string
 		Force bool

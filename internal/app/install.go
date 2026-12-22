@@ -218,6 +218,11 @@ func (a *App) place(ctx context.Context, d *Download, mod *gamebanana.Mod, tmp s
 			return errors.New("the mod to replace is not in the mods folder any more")
 		}
 	}
+	if old != nil {
+		if err := keepSwitches(old, tmp); err != nil {
+			return err
+		}
+	}
 	if old == nil || !keepPictures(old.Dir(), tmp) {
 		a.pictures(ctx, tmp, mod.Pictures)
 	}
@@ -470,6 +475,22 @@ func (a *App) freeName(category, name string) string {
 		out = fmt.Sprintf("%s (%d)", name, n)
 	}
 	return out
+}
+
+// keepSwitches switches the same parts off in the new version that are off in the old one.
+func keepSwitches(old *library.Mod, dir string) error {
+	off := map[string]bool{}
+	for _, p := range old.Parts {
+		off[library.PartKey(p.Path)] = !p.On
+	}
+	for _, p := range library.Parts(dir) {
+		if p.On && off[library.PartKey(p.Path)] {
+			if err := switchPart(dir, p.Path, false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // keepPictures takes the pictures of the version that is replaced, because they may be the user's own.

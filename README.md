@@ -8,6 +8,8 @@ It never deletes any part of a mod.
 - **Browse** GameBanana: search, categories, sorting, pictures, description and comments. Install a mod or
   one of its files with a click (zip, 7z, rar and tar) or put several files together into one mod, see which mods you have and which have an update.
   Filter by kind (skins, UI, other), character, adult mods, and mods you do not have yet.
+- **Parts**: many mods hold several parts, such as one per character. Switch a single part off and use another mod in its
+  place. The app offers this when two mods clash, and an update keeps the part off.
 - **Remove** a mod, on its card, its page, in the right-click menu or in Browse. It leaves the mods folder; History can bring it back.
 - **Look closer** at a mod's pictures: zoom with the wheel, drag, fit, actual size, rotate, next and previous.
 - **Enable or disable** mods, with a switch on every mod.
@@ -36,7 +38,7 @@ The window needs Microsoft Edge WebView2, which is part of Windows 11. Without i
 
 - Inside the mods folder: only `.ini` files of mods, and only after you press Save. An original line stays in
   the file as a comment that starts with `;zmc-`, so a mod can be reset even without the app's history.
-- Enabling or disabling a mod renames its folder: a name that starts with `DISABLED_` is off. The mod loader and
+- Enabling or disabling a mod, or a part of it, renames its folder or `.ini` file: a name that starts with `DISABLED_` is off. The mod loader and
   FlairX use the same rule.
 - Installing puts one new folder into `Mods\<Character>`, with the `mod.json` and pictures FlairX uses. New mods are
   disabled unless you tick the box. Programs and scripts in an archive are left out.

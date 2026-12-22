@@ -13,13 +13,15 @@ import (
 )
 
 type Party struct {
-	Mod    string `json:"mod"`
-	Name   string `json:"name"`
-	File   string `json:"file"`
-	Line   int    `json:"line"`
-	What   string `json:"what"`
-	Hotkey string `json:"hotkey"`
-	Always bool   `json:"always"` // works even when its character is not on screen
+	Mod      string `json:"mod"`
+	Name     string `json:"name"`
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	What     string `json:"what"`
+	Hotkey   string `json:"hotkey"`
+	Part     string `json:"part,omitempty"` // the only part of the mod that is in the way
+	PartName string `json:"partName,omitempty"`
+	Always   bool   `json:"always"` // works even when its character is not on screen
 }
 
 type Issue struct {
@@ -304,6 +306,7 @@ func (lib *Library) partIssues() []Issue {
 	found := map[pair]*Issue{}
 	shared := map[pair]map[string]bool{}
 	var order []pair
+	touched := map[pair][2]map[*Part]bool{}
 	for _, k := range sortedKeys(parts) {
 		us := parts[k]
 		for i := range us {
@@ -324,6 +327,11 @@ func (lib *Library) partIssues() []Issue {
 					found[p] = is
 					shared[p] = map[string]bool{}
 					order = append(order, p)
+					touched[p] = [2]map[*Part]bool{{}, {}}
+				}
+				if !(a.o.Shared && b.o.Shared) {
+					touched[p][0][a.m.Part(a.f.Rel)] = true
+					touched[p][1][b.m.Part(b.f.Rel)] = true
 				}
 				if !a.o.Shared && !b.o.Shared {
 					h := shared[p]
@@ -347,7 +355,18 @@ func (lib *Library) partIssues() []Issue {
 	}
 	var out []Issue
 	for _, p := range order {
-		out = append(out, *found[p])
+		is := found[p]
+		for i, ps := range touched[p] {
+			for part := range ps {
+				if part != nil && len(ps) == 1 {
+					is.Parties[i].Part, is.Parties[i].PartName = part.Path, part.Name
+					if is.Severity == "high" {
+						is.Detail = "Only one of them can win, or parts of both show up mixed. Disable one of them, or only the part that is in the way."
+					}
+				}
+			}
+		}
+		out = append(out, *is)
 	}
 	return out
 }

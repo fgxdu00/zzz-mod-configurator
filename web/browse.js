@@ -1,7 +1,7 @@
 // Finds mods on GameBanana and installs them.
-import { $, main, dialog, el, icon, api } from "./ui.js";
+import { $, main, dialog, el, icon, api, mentioned } from "./ui.js";
 import { view } from "./viewer.js";
-import { state, toast, binButton, guard, show, visit, load, openMod, removeMods, render, renderPane, dropMenu, sinceText } from "./app.js";
+import { state, toast, checkParts, binButton, guard, show, visit, load, openMod, removeMods, render, renderPane, dropMenu, sinceText } from "./app.js";
 
 const sortNames = {
   updated: "Recently updated", new: "Newest", downloads: "Most downloaded", likes: "Most liked", views: "Most viewed",
@@ -303,6 +303,18 @@ export async function goBrowse({ cat = 0, who = 0, member = null, mine = false }
   await render();
 }
 
+// Shows the mods for the character that a text mentions, or for another character folder.
+export async function findFor(text, category) {
+  b.cats ||= await api("gb/categories");
+  const list = all(skins()?.kids || []), hit = mentioned(text, list.map((c) => c.name));
+  const c = list.find((x) => x.name === hit) || list.find((x) => x.name === category);
+  state.mod = null;
+  state.view = "browse";
+  b.mod = { id: -1 }; // so this counts as a new page
+  b.search = "";
+  await goBrowse({ cat: c?.id || 0 });
+}
+
 // Puts back what a step in the window's history showed.
 export function restore(to) {
   Object.assign(b, { cat: to.cat, who: to.who || 0, member: to.member, mine: to.mine });
@@ -357,7 +369,7 @@ function aside() {
   const now = m.files.filter((f) => !f.old), old = m.files.filter((f) => f.old), mine = installed(m.id), s = standing(m);
   const fact = (k, v) => (v ? el("div", { class: "fact" }, el("span", { class: "dim" }, k), el("span", {}, v)) : null);
   side.replaceChildren(
-    ...mine.map((x) => el("div", { class: "mine" }, el("div", {}, el("strong", {}, isOld(x, m) ? "Update available" : "Installed"), el("p", { class: "dim" }, x.category + ", " + (x.active ? "enabled" : "disabled"))),
+    ...mine.map((x) => el("div", { class: "mine" }, el("div", {}, el("strong", {}, isOld(x, m) ? "Update available" : "Installed"), el("p", { class: "dim" }, x.category + ", " + (x.active ? "enabled" : "disabled") + (x.parts.some((p) => !p.on) ? ", " + x.parts.filter((p) => p.on).length + " of " + x.parts.length + " parts on" : ""))),
       el("button", { onclick: guard(() => showInstalled(x.key)) }, "Show"))),
     now.length || s === "installed" ? action(m, "big") : el("p", { class: "dim" }, "The author offers no file here."),
     s === "update" ? el("button", { class: "remove", onclick: guard(() => removeInstalled(m)) }, "Remove") : "",
@@ -479,9 +491,14 @@ async function startInstall(id, fileID, known) {
   const files = m.files.filter((f) => !f.unsafe && (!f.old || f.id === fileID)), mine = installed(id);
   if (!files.length) throw new Error("The author offers no file here that can be installed.");
   const parts = files.filter((f) => /\b[1-9]\s*\/\s*[2-9]\b/.test(f.note)); // "1/2 Core", "2/2 Assets"
-  const first = files.find((f) => f.id === fileID) || files[0], pick = new Set(!fileID && parts.length > 1 ? parts : parts.includes(first) ? parts : [first]);
+  // Files for different characters of a group belong together too, and so do those that make up the installed mod.
+  const old = mine.find((x) => isOld(x, m)), plain = (s) => s.toLowerCase().replace(/\.[^.]*$/, "").replace(/_[0-9a-f]{5}$/, "").replace(/[\s_]+/g, " ");
+  const group = all(b.cats || []).find((c) => c.name === m.category && c.kids.length)?.kids.map((c) => c.name) || [];
+  const who = files.map((f) => mentioned(f.name, group)), had = files.filter((f) => old?.parts.some((p) => plain(p.name) === plain(f.name)));
+  const sets = [had, parts, who.length > 1 && who.every(Boolean) && new Set(who).size === who.length ? files : []];
+  const first = files.find((f) => f.id === fileID) || files[0], pick = new Set((!fileID && sets.find((s) => s.length > 1)) || (parts.includes(first) ? parts : [first]));
   // An outdated version is the one to replace first.
-  let replace = mine.find((x) => isOld(x, m))?.id || "", named = false;
+  let replace = old?.id || "", named = false;
   const folders = [...new Set(state.mods.map((x) => x.category))];
   const match = folders.find((c) => c.toLowerCase() === m.category.toLowerCase()) || folders.find((c) => c.toLowerCase() === m.folder.toLowerCase()) || m.folder || "Other Misc";
   const names = [...new Map([match, ...folders, ...all(b.cats || []).filter((c) => !c.kids.length && !c.name.includes("/")).map((c) => c.name), "Other Misc"].map((c) => [c.toLowerCase(), c])).values()];
@@ -494,7 +511,7 @@ async function startInstall(id, fileID, known) {
   const radio = (group, value, checked, run, ...text) => el("label", { class: "choice" }, el("input", { type: "radio", name: group, value, checked, onchange: run }), el("span", {}, text));
   const swap = () => { fresh.hidden = Boolean(replace); kept.hidden = !replace; };
   const body = el("div", {},
-    files.length > 1 ? el("fieldset", {}, el("legend", {}, "Which file?"), el("p", { class: "dim" }, "Tick several to put them together into one mod."),
+    files.length > 1 ? el("fieldset", {}, el("legend", {}, "Which file?"), el("p", { class: "dim" }, "Tick several to put them together into one mod. You can switch each of them on and off later."),
       files.map((f) => el("label", { class: "choice" }, el("input", {
         type: "checkbox", name: "file", value: f.id, checked: pick.has(f),
         onchange: (e) => { if (e.target.checked) pick.add(f); else pick.delete(f); if (!named) title.value = suggest(); ok.disabled = !pick.size; },
@@ -541,9 +558,10 @@ export async function watch() {
         refreshBadges();
       }
       for (const d of done) {
+        api("downloads/drop", { id: d.id }).catch(() => {});
+        if (d.on && checkParts(d.key, d.name + (d.update ? " is updated." : " is installed."))) continue;
         toast(d.name + (d.update ? " is updated" : " is installed") + (d.on ? ". Press F10 in game." : d.update ? "." : " and disabled.") + (d.leftOut ? " Left out " + d.leftOut.length + (d.leftOut.length === 1 ? " program." : " programs.") : ""),
           { label: "Show", run: guard(() => showInstalled(d.key)) });
-        api("downloads/drop", { id: d.id }).catch(() => {});
       }
       const open = ds.filter((d) => d.state !== "done");
       draw(open);

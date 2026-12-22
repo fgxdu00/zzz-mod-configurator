@@ -274,7 +274,10 @@ function modMenu(e, m, after) {
     item(m.active ? "off" : "check", m.active ? "Disable" : "Enable", async () => { try { await setActive([m], !m.active); } finally { after(); } }),
     item("folder", "Open folder", () => api("open", { mod: m.id })),
     el("hr"),
-    item("copy", "Copy name", async () => { await copyText(m.name); toast("Name copied."); }));
+    item("copy", "Copy name", async () => { await copyText(m.name); toast("Name copied."); }),
+    el("hr"),
+    item("bin", "Remove", () => removeMods([m])));
+  list.lastChild.classList.add("remove");
   let open = true;
   const close = () => {
     if (!open) return;
@@ -384,7 +387,7 @@ function renderMods() {
         onclick: () => { if (picked) state.picked.delete(m.id); else state.picked.add(m.id); fill(); },
       }, picture(m), el("span", { class: "mark" }, icon("check")), words), el("span", { class: "switch dim" }, m.active ? "Enabled" : "Disabled"));
     }
-    return el("div", box, el("button", { class: "open", onclick: guard(() => openMod(m.id)) }, picture(m), words), onOff(m, fill));
+    return el("div", box, el("button", { class: "open", onclick: guard(() => openMod(m.id)) }, picture(m), words), onOff(m, fill), binButton(m.name, () => removeMods([m])));
   }
 
   function bulk(shown) {
@@ -724,6 +727,10 @@ async function reload() {
   main.scrollTop = y;
 }
 
+export const binButton = (name, run) => el("button", {
+  class: "bin", title: "Remove. History can bring it back.", "aria-label": "Remove " + name, onclick: guard(run),
+}, icon("bin"));
+
 // Takes mods out of the mods folder. They are kept, so this needs no question, only a way back.
 export async function removeMods(mods) {
   const gone = [];
@@ -731,7 +738,7 @@ export async function removeMods(mods) {
   for (const m of mods) try { gone.push(await api("remove", { mod: m.id })); } catch (e) { problem = e; }
   await load();
   refreshBadges();
-  renderPane();
+  if (state.view === "mods" && !state.mod) state.refill(); else renderPane();
   if (problem) throw problem;
   toast((mods.length === 1 ? mods[0].name + " is" : mods.length + " mods are") + " removed." + (mods.some((m) => m.active) ? " Press F10 in game." : ""), {
     label: "Undo", run: guard(async () => {

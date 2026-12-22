@@ -8,7 +8,7 @@ It never deletes any part of a mod.
 - **Browse** GameBanana: search, categories, sorting, pictures, description and comments. Install a mod or
   one of its files with a click (zip, 7z and rar) or put several files together into one mod, see which mods you have and which have an update.
   Filter by kind (skins, UI, other), character, adult mods, and mods you do not have yet.
-- **Remove** a mod, on its page or in Browse. It leaves the mods folder; History can bring it back.
+- **Remove** a mod, on its card, its page, in the right-click menu or in Browse. It leaves the mods folder; History can bring it back.
 - **Enable or disable** mods, with a switch on every mod.
 - **Bake**: locks the look you picked and switches the mod's hotkeys off. Works on many mods at once.
 - **Unbake**: brings the hotkeys back and keeps your look. Also works on files baked by ZZ Bind Manager.
@@ -19,7 +19,7 @@ It never deletes any part of a mod.
 - **Presets**: saves a look under a name.
 - **History**: undoes any save, byte for byte.
 
-Sort by character, name, enabled, baked, date added or date changed. Press **Select** to pick several mods and change them together. Right-click a mod to enable or disable it, open its folder or copy its name. The mouse's back and forward buttons work.
+Sort by character, name, enabled, baked, date added or date changed. Press **Select** to pick several mods and change them together. Right-click a mod to enable or disable it, open its folder, copy its name or remove it. The mouse's back and forward buttons work.
 
 The app follows the mods folder by itself: mods you add, remove or switch in the mod manager show up
 within a few seconds, with their pictures.

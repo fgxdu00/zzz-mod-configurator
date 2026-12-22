@@ -292,3 +292,11 @@ progress::-webkit-progress-value { background: var(--accent); transition: width 
 .filters > .menu > button { padding-left: 12px; }
 .with.only { padding-inline: 9px; }
 .remove:not(:disabled) { color: var(--bad); }
+.bin { display: inline-flex; padding: 5px; background: none; border-color: transparent; color: var(--dim); }
+.bin:hover:not(:disabled) { color: var(--bad); }
+.bin .icon { width: 17px; height: 17px; }
+.card > .bin { position: absolute; right: 6px; bottom: 5px; }
+.foot .bin { padding: 4px; }
+.foot .bin + button { margin-left: 0; }
+.foot:has(.bin) { gap: 6px; }
+.foot .bin + button { padding-inline: 10px; }

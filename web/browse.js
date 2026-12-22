@@ -1,6 +1,6 @@
 // Finds mods on GameBanana and installs them.
 import { $, main, dialog, el, icon, api } from "./ui.js";
-import { state, toast, guard, show, visit, load, openMod, removeMods, render, renderPane, dropMenu, sinceText } from "./app.js";
+import { state, toast, binButton, guard, show, visit, load, openMod, removeMods, render, renderPane, dropMenu, sinceText } from "./app.js";
 
 const sortNames = {
   updated: "Recently updated", new: "Newest", downloads: "Most downloaded", likes: "Most liked", views: "Most viewed",
@@ -130,7 +130,7 @@ function card(c) {
       el("span", { class: "dim", title: c.likes + " likes" }, icon("like"), compact.format(c.likes)),
       c.downloads ? el("span", { class: "dim", title: c.downloads + " downloads" }, icon("download"), compact.format(c.downloads))
         : el("span", { class: "dim", title: c.views + " views" }, icon("eye"), compact.format(c.views)),
-      action(c)));
+      s === "update" ? binButton(c.name, () => removeInstalled(c)) : null, action(c)));
 }
 
 // Install, Update or Remove, whichever fits the mod now.

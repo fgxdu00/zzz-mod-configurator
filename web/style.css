@@ -147,6 +147,17 @@ button.switch:disabled { opacity: 1; }
 .hot.find { background: var(--raise); box-shadow: 0 0 0 6px var(--raise); border-radius: 2px; }
 label.check { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
 details summary { cursor: pointer; color: var(--dim); padding: 6px 0; }
+#news { background: var(--accent); color: var(--on-accent); }
+button.news { background: var(--accent); color: var(--on-accent); font-weight: 600; border-color: transparent; border-radius: 12px; padding: 2px 12px; }
+button.news:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+button.news[aria-pressed=true] { box-shadow: 0 0 0 2px var(--page), 0 0 0 4px var(--accent); }
+.card > .get { position: absolute; right: 38px; bottom: 6px; padding: 2px 9px; font-size: 12px; }
+.card:has(> .get) > .switch > :last-child { display: none; } /* no room for both */
+#version.note { border-color: #86bfe340; background: #86bfe314; }
+.left-out button { display: block; width: 100%; text-align: left; }
+.left-out + .left-out { margin-top: 18px; }
+#version:empty { display: none; }
+
 .note { border: 1px solid #f0a09340; background: #f0a09314; padding: 10px 14px; border-radius: 6px; margin: 0 0 14px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 
 /* Lists */

@@ -1,7 +1,8 @@
 // Finds mods on GameBanana and installs them.
 import { $, main, dialog, el, icon, api, mentioned } from "./ui.js";
+import { isOld, learn, modID, updates } from "./updates.js";
 import { view } from "./viewer.js";
-import { state, toast, checkParts, binButton, guard, show, visit, load, openMod, removeMods, render, renderPane, dropMenu, sinceText } from "./app.js";
+import { state, toast, checkParts, binButton, guard, show, visit, load, openMod, pending, reload, removeMods, render, renderPane, dropMenu, sinceText } from "./app.js";
 
 const sortNames = {
   updated: "Recently updated", new: "Newest", downloads: "Most downloaded", likes: "Most liked", views: "Most viewed",
@@ -17,8 +18,6 @@ let list = null, timer;
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const plural = (n, word) => compact.format(n) + " " + word + (n === 1 ? "" : "s");
 export const size = (n) => (n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
-const day = (t) => { const d = new Date(t * 1000), p = (n) => String(n).padStart(2, "0"); return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()); };
-const modID = (url) => Number(/^https:\/\/gamebanana\.com\/mods\/(\d+)\/?(?:[?#].*)?$/.exec(url || "")?.[1] || 0);
 const web = (url) => guard(() => api("web", { url }));
 
 export function applySettings(s) {
@@ -31,7 +30,6 @@ export const place = () => ({ id: b.mod?.id || 0, cat: b.cat, who: b.who, member
 /* ---------- which mods are installed ---------- */
 
 const installed = (id) => state.mods.filter((m) => modID(m.url) === id);
-const isOld = (m, c) => Boolean(m.updated) && day(c.updated) > m.updated;
 const busy = new Map(); // mods that are being installed now, and whether as an update
 function standing(c) {
   if (busy.has(c.id)) return "busy";
@@ -67,9 +65,9 @@ async function more(l, fresh) {
     const [cat, member, , q, sort, adult, missing, who] = JSON.parse(l.key);
     if (b.mine && l.key === key()) {
       const mods = await api("gb/installed");
+      learn(mods);
       const rank = { update: 0, busy: 0, installed: 1, "": 2 };
       mods.sort((x, y) => rank[standing(x)] - rank[standing(y)] || y.updated - x.updated);
-      b.updates = mods.filter((c) => standing(c) === "update").length;
       page = { mods, total: mods.length, more: false };
       renderPane();
     } else {
@@ -172,7 +170,6 @@ export function refreshBadges() {
         if (had) (n.querySelector(".foot button:enabled") || n.querySelector(".open")).focus({ preventScroll: true });
       }
     });
-    if (l === list && b.mine) b.updates = l.cards.filter((c) => standing(c) === "update").length;
   }
   if (b.mod && state.view === "browse") aside();
 }
@@ -278,7 +275,7 @@ export function paneItems() {
   const cats = [...(b.cats || [])].sort((x, y) => y.count - x.count);
   return [
     item("All mods", !b.mine && !b.member && !b.cat, () => goBrowse({ cat: 0 }), icon("mods")),
-    item("Installed", b.mine, () => goBrowse({ mine: true }), icon("check"), b.updates ? plural(b.updates, "update") : null),
+    item("Installed", b.mine, () => goBrowse({ mine: true }), icon("check"), updates().length ? plural(updates().length, "update") : null),
     ...cats.map((c) => (c.kids.length
       ? el("details", { class: "tree", open: closed.has(c.id) ? null : true, ontoggle: (e) => { if (e.target.open) closed.delete(c.id); else closed.add(c.id); } },
         el("summary", {}, c.name), one({ ...c, name: "All of " + c.name, icon: "" }), all(c.kids).filter((k) => k.count).sort((x, y) => x.name.localeCompare(y.name)).map(one))
@@ -486,13 +483,13 @@ function comments(m) {
 
 /* ---------- installing ---------- */
 
-async function startInstall(id, fileID, known) {
+export async function startInstall(id, fileID, known, which) {
   const m = b.mod?.id === id && b.mod.data || await details(id, known);
   const files = m.files.filter((f) => !f.unsafe && (!f.old || f.id === fileID)), mine = installed(id);
   if (!files.length) throw new Error("The author offers no file here that can be installed.");
   const parts = files.filter((f) => /\b[1-9]\s*\/\s*[2-9]\b/.test(f.note)); // "1/2 Core", "2/2 Assets"
   // Files for different characters of a group belong together too, and so do those that make up the installed mod.
-  const old = mine.find((x) => isOld(x, m)), plain = (s) => s.toLowerCase().replace(/\.[^.]*$/, "").replace(/_[0-9a-f]{5}$/, "").replace(/[\s_]+/g, " ");
+  const old = mine.find((x) => x.id === which) || mine.find((x) => isOld(x, m)), plain = (s) => s.toLowerCase().replace(/\.[^.]*$/, "").replace(/_[0-9a-f]{5}$/, "").replace(/[\s_]+/g, " ");
   const group = all(b.cats || []).find((c) => c.name === m.category && c.kids.length)?.kids.map((c) => c.name) || [];
   const who = files.map((f) => mentioned(f.name, group)), had = files.filter((f) => old?.parts.some((p) => plain(p.name) === plain(f.name)));
   const sets = [had, parts, who.length > 1 && who.every(Boolean) && new Set(who).size === who.length ? files : []];
@@ -549,7 +546,7 @@ export async function watch() {
       if (done.length && !dialog.open) {
         await load();
         refreshBadges();
-        if (state.view === "mods" && !state.mod) state.refill?.(); else renderPane();
+        if (state.view === "mods" && !state.mod) state.refill?.(); else if (done.some((d) => d.key === state.mod?.mod.key) && !pending()) await reload(); else renderPane();
       }
       const now = ds.filter((d) => d.state !== "done" && d.state !== "failed");
       if (now.length !== busy.size || now.some((d) => !busy.has(d.mod))) {

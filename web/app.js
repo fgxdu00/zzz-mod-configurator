@@ -1,6 +1,7 @@
 import { applySettings, closePage, findFor, openPage, paneItems, place as browsePlace, refreshBadges, renderBrowse, restore, size, watch } from "./browse.js";
 import { loaderSettings, refreshLoader, startPlay } from "./play.js";
 import { view } from "./viewer.js";
+import { checkAtStart, checkButton, followMods, hasUpdate, newsButtons, update, updateButton, updateTag, versionNote } from "./updates.js";
 import { $, main, dialog, el, icon, api, mentioned } from "./ui.js";
 
 const toastBox = $("#toast");
@@ -40,6 +41,7 @@ export async function load() {
   $("#badge").textContent = n;
   $("#badge").hidden = !n;
   state.version = version;
+  followMods();
 }
 
 // Follows changes made outside the app, such as mods added or switched in the mod manager.
@@ -91,7 +93,7 @@ let step = 0, ignore = false;
 const place = () => ({ step, view: state.view, mod: state.mod?.mod.key || null, browse: state.view === "browse" ? browsePlace() : null });
 export function visit() { step++; history.pushState(place(), ""); }
 
-async function go(view, cat) {
+export async function go(view, cat) {
   if (state.view === view && !state.mod && cat === undefined && !browsePlace().id) return;
   if (!(await leave())) return;
   const moved = state.view !== view || state.mod || browsePlace().id;
@@ -144,7 +146,7 @@ addEventListener("keydown", (e) => {
   }
 });
 
-const pending = () => state.hide !== null || Object.values(state.edits).some((e) =>
+export const pending = () => state.hide !== null || Object.values(state.edits).some((e) =>
   Object.keys(e.values).length + Object.keys(e.bindings).length + Object.keys(e.hotkeyOn).length);
 
 export function leave() {
@@ -293,6 +295,7 @@ function modMenu(e, m, after) {
   const item = (shape, text, run) => el("button", { role: "menuitem", onclick: () => { closeMenu(); guard(run)(); } }, icon(shape), text);
   const list = el("div", { class: "items context", role: "menu", "aria-label": m.name, tabindex: -1 },
     item(m.active ? "off" : "check", m.active ? "Disable" : "Enable", async () => { try { await setActive([m], !m.active); } finally { after(); } }),
+    hasUpdate(m) ? item("download", "Update", () => update(m)) : null,
     m.image ? item("look", "View pictures", () => viewPictures(m)) : null,
     item("folder", "Open folder", () => api("open", { mod: m.id })),
     el("hr"),
@@ -329,7 +332,7 @@ function modMenu(e, m, after) {
 function visible() {
   const q = state.search.trim().toLowerCase();
   return state.mods.filter((m) =>
-    (!state.cat || m.category === state.cat) &&
+    (!state.cat || m.category === state.cat) && (!state.onlyNew || hasUpdate(m)) &&
     (!q || (m.name + " " + m.category + " " + m.author).toLowerCase().includes(q)));
 }
 
@@ -446,11 +449,12 @@ function renderMods() {
 
   function fill() {
     renderPane();
-    const shown = visible(), ids = new Set(shown.map((m) => m.id));
+    const news = newsButtons(fill), shown = visible(), ids = new Set(shown.map((m) => m.id));
     title.textContent = state.cat || "Mods";
     filters.replaceChildren(
       el("span", { class: "dim" }, shown.length + (shown.length === 1 ? " mod" : " mods")),
-      el("div", { class: "right" }, sortMenu(fill), el("button", {
+      ...news,
+      el("div", { class: "right" }, checkButton(), sortMenu(fill), el("button", {
         class: "with", "aria-pressed": String(state.selecting),
         onclick: () => { state.selecting = !state.selecting; state.picked.clear(); fill(); },
       }, icon("select"), state.selecting ? "Done" : "Select")));
@@ -472,7 +476,7 @@ function renderMods() {
         onclick: () => { if (picked) state.picked.delete(m.id); else state.picked.add(m.id); fill(); },
       }, picture(m), el("span", { class: "mark" }, icon("check")), words), el("span", { class: "switch dim" }, m.active ? "Enabled" : "Disabled"));
     }
-    return el("div", box, el("button", { class: "open", onclick: guard(() => openMod(m.id)) }, picture(m), words), onOff(m, fill), binButton(m.name, () => removeMods([m])));
+    return el("div", box, el("button", { class: "open", onclick: guard(() => openMod(m.id)) }, picture(m), updateTag(m), words), onOff(m, fill), updateButton(m), binButton(m.name, () => removeMods([m])));
   }
 
   function bulk(shown) {
@@ -624,6 +628,7 @@ function renderMod() {
         baked: "Baked. Your look is locked in and the hotkeys are off.", partial: "Some parts are baked and some are not.",
         open: "Not baked. The hotkeys work in game.", none: "This mod has no options or hotkeys to change.",
       }[m.status])),
+    versionNote(m),
     m.lost ? el("div", { class: "note" }, el("span", {}, "This mod's config was replaced, probably by an update, so your bake is gone."),
       el("button", { onclick: guard(() => review([{ mod: m.id, restore: true }], () => {})) }, "Put my look back")) : null,
     leftover ? el("div", { class: "note" }, el("span", {}, "The game can still load old values over this bake."),
@@ -805,7 +810,7 @@ async function review(changes, after) {
   toast("Saved. Press F10 in game to load it.", { label: "Undo", run: guard(() => undo(last)) });
 }
 
-async function reload() {
+export async function reload() {
   const id = state.mod?.mod.id, find = state.find;
   await load();
   if (id) { await fetchMod(id); state.find = find; }
@@ -924,4 +929,4 @@ main.addEventListener("scroll", () => { if (state.view === "mods" && !state.mod)
 window.addEventListener("beforeunload", (e) => { if (state.mod && pending()) e.preventDefault(); });
 document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, .diff")) e.preventDefault(); });
 history.replaceState(place(), "");
-guard(async () => { await load(); await render(); watch(); })();
+guard(async () => { await load(); await render(); watch(); checkAtStart(); })();

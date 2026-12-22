@@ -92,6 +92,7 @@ type Mod struct {
 	Added   time.Time `json:"added"`
 	Changed time.Time `json:"changed"` // the newest config, or the update date from the mod manager
 	Updated string    `json:"updated"` // the day the mod manager or this app installed this version
+	Posted  int64     `json:"posted"`  // when that version was posted, if this app installed it
 
 	dir string
 }
@@ -192,6 +193,7 @@ func (lib *Library) readMod(cat, folder string) *Mod {
 		Author, URL            string
 		IsNSFW                 bool
 		DateAdded, DateUpdated string
+		GBUpdated              int64
 	}
 	if b, err := os.ReadFile(filepath.Join(m.dir, "mod.json")); err == nil && json.Unmarshal(b, &meta) == nil {
 		m.Author, m.NSFW = meta.Author, meta.IsNSFW
@@ -199,7 +201,7 @@ func (lib *Library) readMod(cat, folder string) *Mod {
 			m.URL = meta.URL
 		}
 	}
-	m.Updated = meta.DateUpdated
+	m.Updated, m.Posted = meta.DateUpdated, meta.GBUpdated
 	m.dates(meta.DateAdded, meta.DateUpdated)
 	if p := m.ImagePath(); p != "" {
 		m.Image = true

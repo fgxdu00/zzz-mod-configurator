@@ -8,6 +8,9 @@ It never deletes any part of a mod.
 - **Browse** GameBanana: search, categories, sorting, pictures, description and comments. Install a mod or
   one of its files with a click (zip, 7z, rar and tar) or put several files together into one mod, see which mods you have and which have an update.
   Filter by kind (skins, UI, other), character, adult mods, and mods you do not have yet.
+- **Mod updates**: at every start the app looks at the GameBanana page of each installed mod and marks the ones with a
+  newer version. **Check for updates** on the Mods page does it again. It only looks; press **Update** to install one.
+  Mods without a known page, or whose page is gone, are listed under **can't be checked**.
 - **Parts**: many mods hold several parts, such as one per character. Switch a single part off and use another mod in its
   place. The app offers this when two mods clash, and an update keeps the part off.
 - **Remove** a mod, on its card, its page, in the right-click menu or in Browse. It leaves the mods folder; History can bring it back.
@@ -38,7 +41,7 @@ XXMI's settings. The other manager's folder is only read.
 
 **Play** opens the launcher, or starts the game right away with **Skip XXMI launcher** in Settings. The launcher updates
 XXMI and ZZMI, as it always does. That covers the loader. A mod whose model changed in a game update needs a new
-version from its author; Browse shows which mods have one.
+version from its author; the Mods page shows which mods have one.
 
 ## Start
 

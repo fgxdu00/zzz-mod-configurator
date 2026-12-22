@@ -518,7 +518,7 @@ func writeMeta(dir, old string, mod *gamebanana.Mod, now time.Time) error {
 	}
 	meta["author"], meta["url"], meta["isNSFW"] = mod.Author, mod.URL, mod.Adult
 	meta["dateChecked"], meta["dateUpdated"] = day(now), day(now)
-	meta["gbChangeDate"] = day(time.Unix(mod.Updated, 0))
+	meta["gbChangeDate"], meta["gbUpdated"] = day(time.Unix(mod.Updated, 0)), mod.Updated
 	if meta["version"] = mod.Version; mod.Version == "" {
 		meta["version"] = " "
 	}

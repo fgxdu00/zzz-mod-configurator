@@ -3,6 +3,7 @@ package gamebanana
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -139,11 +140,33 @@ func TestDeletedModsDoNotBreakTheList(t *testing.T) {
 		}
 		w.Write([]byte(`[{"_idRow":5,"_sName":"A","_bIsNsfw":true},{"_idRow":7,"_sName":"B"}]`))
 	})
-	cards, err := c.Many(context.Background(), []int{5, 6, 7})
+	cards, err := c.Many(context.Background(), []int{5, 6, 7}, false)
 	if err != nil || len(cards) != 2 || !cards[0].Adult {
 		t.Error(cards, err)
 	}
-	if cards, err := c.Many(context.Background(), []int{6}); err != nil || len(cards) != 0 {
+	if cards, err := c.Many(context.Background(), []int{6}, false); err != nil || len(cards) != 0 {
 		t.Error(cards, err)
+	}
+}
+
+func TestAFreshCheckAsksAgain(t *testing.T) {
+	n, down := 0, false
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if down {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		n++
+		fmt.Fprintf(w, `[{"_idRow":5,"_sName":"A","_tsDateUpdated":%d}]`, n)
+	})
+	for i, fresh := range []bool{false, false, true} {
+		cards, err := c.Many(context.Background(), []int{5}, fresh)
+		if want := int64(i/2 + 1); err != nil || len(cards) != 1 || cards[0].Updated != want {
+			t.Error(i, cards, err)
+		}
+	}
+	down = true
+	if cards, err := c.Many(context.Background(), []int{5}, true); err == nil {
+		t.Error("an old answer was given as a new one", cards)
 	}
 }

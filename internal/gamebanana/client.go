@@ -115,6 +115,19 @@ func (a *answer) wait(ctx context.Context) ([]byte, error) {
 	}
 }
 
+// forget drops a finished answer, so the next request goes to the site.
+func (c *Client) forget(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if a := c.cache[path]; a != nil {
+		select {
+		case <-a.ready:
+			delete(c.cache, path)
+		default:
+		}
+	}
+}
+
 // trim forgets the oldest answers once there are many.
 func (c *Client) trim() {
 	for len(c.cache) > 400 {
@@ -522,12 +535,13 @@ func (c *Client) Comments(ctx context.Context, id, page int) ([]Comment, bool, e
 /* ---------- installed mods ---------- */
 
 // Many returns the cards of the given mods. Mods that are gone are left out.
-func (c *Client) Many(ctx context.Context, ids []int) ([]Card, error) {
+// With fresh, only a new answer counts, so it fails when the site cannot be reached.
+func (c *Client) Many(ctx context.Context, ids []int, fresh bool) ([]Card, error) {
 	out := []Card{}
 	for len(ids) > 0 {
 		part := ids[:min(len(ids), perPage)]
 		ids = ids[len(part):]
-		cards, err := c.some(ctx, part)
+		cards, err := c.some(ctx, part, fresh)
 		if err != nil {
 			return nil, err
 		}
@@ -540,7 +554,14 @@ var missing = regexp.MustCompile(`Mod\.(\d+)`)
 
 // some asks for up to one page of mods. The site refuses the whole request if one of them does
 // not exist, so those are taken out and the rest is asked for again.
-func (c *Client) some(ctx context.Context, ids []int) ([]Card, error) {
+func (c *Client) some(ctx context.Context, ids []int, fresh bool) ([]Card, error) {
+	if fresh { // a page can come back
+		c.mu.Lock()
+		for _, id := range ids {
+			delete(c.gone, id)
+		}
+		c.mu.Unlock()
+	}
 	for {
 		c.mu.Lock()
 		ids = slices.DeleteFunc(slices.Clone(ids), func(id int) bool { return c.gone[id] })
@@ -552,8 +573,12 @@ func (c *Client) some(ctx context.Context, ids []int) ([]Card, error) {
 		for i, id := range ids {
 			names[i] = strconv.Itoa(id)
 		}
-		b, err := c.get(ctx, "/apiv6/Mod/Multi?_csvRowIds="+strings.Join(names, ",")+
-			"&_csvProperties=_idRow,_sName,_sProfileUrl,_tsDateAdded,_tsDateUpdated,_aPreviewMedia,_aSubmitter,_aCategory,_bIsNsfw,_bIsObsolete,_nLikeCount,_nViewCount,_nDownloadCount", false)
+		path := "/apiv6/Mod/Multi?_csvRowIds=" + strings.Join(names, ",") +
+			"&_csvProperties=_idRow,_sName,_sProfileUrl,_tsDateAdded,_tsDateUpdated,_aPreviewMedia,_aSubmitter,_aCategory,_bIsNsfw,_bIsObsolete,_nLikeCount,_nViewCount,_nDownloadCount"
+		if fresh {
+			c.forget(path)
+		}
+		b, err := c.get(ctx, path, false)
 		var no *refusal
 		if errors.As(err, &no) {
 			found := false

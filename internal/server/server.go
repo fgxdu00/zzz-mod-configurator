@@ -370,7 +370,9 @@ func (s *Server) browse(mux *http.ServeMux) {
 		list, more, err := a.GB.Comments(r.Context(), num("id"), num("page"))
 		return map[string]any{"comments": list, "more": more}, err
 	})
-	get("/api/gb/installed", func(r *http.Request, _ func(string) int) (any, error) { return a.InstalledCards(r.Context()) })
+	get("/api/gb/installed", func(r *http.Request, _ func(string) int) (any, error) {
+		return a.InstalledCards(r.Context(), r.FormValue("fresh") != "")
+	})
 	get("/api/downloads", func(*http.Request, func(string) int) (any, error) { return a.Downloads(), nil })
 
 	get("/api/kept", func(*http.Request, func(string) int) (any, error) {

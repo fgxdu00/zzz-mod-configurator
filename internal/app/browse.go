@@ -31,8 +31,9 @@ func (a *App) Categories(ctx context.Context) ([]gamebanana.Category, error) {
 	return load(ctx)
 }
 
-// InstalledCards returns what GameBanana says about the mods that are installed.
-func (a *App) InstalledCards(ctx context.Context) ([]gamebanana.Card, error) {
+// InstalledCards returns what GameBanana says about the mods that are installed. With fresh, it
+// asks the site again and fails if that does not work.
+func (a *App) InstalledCards(ctx context.Context, fresh bool) ([]gamebanana.Card, error) {
 	lib, err := a.Library()
 	if err != nil {
 		return nil, err
@@ -44,5 +45,5 @@ func (a *App) InstalledCards(ctx context.Context) ([]gamebanana.Card, error) {
 		}
 	}
 	slices.Sort(ids)
-	return a.GB.Many(ctx, ids)
+	return a.GB.Many(ctx, ids, fresh)
 }

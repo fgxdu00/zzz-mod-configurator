@@ -6,7 +6,7 @@ It never deletes any part of a mod.
 ## What it does
 
 - **Browse** GameBanana: search, categories, sorting, pictures, description and comments. Install a mod or
-  one of its files with a click (zip, 7z and rar), see which mods you have and which have an update.
+  one of its files with a click (zip, 7z and rar) or put several files together into one mod, see which mods you have and which have an update.
 - **Enable or disable** mods, with a switch on every mod.
 - **Bake**: locks the look you picked and switches the mod's hotkeys off. Works on many mods at once.
 - **Unbake**: brings the hotkeys back and keeps your look. Also works on files baked by ZZ Bind Manager.

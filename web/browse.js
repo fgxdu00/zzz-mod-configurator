@@ -1,12 +1,13 @@
 // Finds mods on GameBanana and installs them.
 import { $, main, dialog, el, icon, api } from "./ui.js";
-import { state, toast, guard, show, visit, load, openMod, render, renderPane, dropMenu, sinceText } from "./app.js";
+import { state, toast, guard, show, visit, load, openMod, removeMods, render, renderPane, dropMenu, sinceText } from "./app.js";
 
 const sortNames = {
   updated: "Recently updated", new: "Newest", downloads: "Most downloaded", likes: "Most liked", views: "Most viewed",
 };
 const b = {
-  cats: null, cat: 0, member: null, mine: false, search: "", sort: "updated", hideAdult: false, enableNew: false,
+  cats: null, cat: 0, member: null, mine: false, search: "", sort: "updated", adult: "", missing: false, enableNew: false,
+  who: 0, // a character, inside a category of another kind such as UI
   mod: null, picture: 0, updates: 0,
 };
 const lists = new Map(); // the last few lists with their cards, so going back is instant
@@ -14,30 +15,32 @@ let list = null, timer;
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const plural = (n, word) => compact.format(n) + " " + word + (n === 1 ? "" : "s");
-const size = (n) => (n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
+export const size = (n) => (n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
 const day = (t) => { const d = new Date(t * 1000), p = (n) => String(n).padStart(2, "0"); return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()); };
 const modID = (url) => Number(/^https:\/\/gamebanana\.com\/mods\/(\d+)\/?(?:[?#].*)?$/.exec(url || "")?.[1] || 0);
 const web = (url) => guard(() => api("web", { url }));
 
 export function applySettings(s) {
   b.sort = sortNames[s.browseSort] ? s.browseSort : "updated";
-  b.hideAdult = Boolean(s.hideAdult);
+  if (b.adult !== "only") b.adult = s.hideAdult ? "hide" : "";
   b.enableNew = Boolean(s.enableNew);
 }
-export const place = () => ({ id: b.mod?.id || 0, cat: b.cat, member: b.member, mine: b.mine });
+export const place = () => ({ id: b.mod?.id || 0, cat: b.cat, who: b.who, member: b.member, mine: b.mine });
 
 /* ---------- which mods are installed ---------- */
 
 const installed = (id) => state.mods.filter((m) => modID(m.url) === id);
 const isOld = (m, c) => Boolean(m.updated) && day(c.updated) > m.updated;
+const busy = new Map(); // mods that are being installed now, and whether as an update
 function standing(c) {
+  if (busy.has(c.id)) return "busy";
   const mine = installed(c.id);
   return !mine.length ? "" : mine.some((m) => isOld(m, c)) ? "update" : "installed";
 }
 
 /* ---------- lists ---------- */
 
-const key = () => JSON.stringify([b.cat, b.member?.id, b.mine, b.mine ? "" : b.search.trim(), b.sort, b.hideAdult]);
+const key = () => JSON.stringify([b.cat, b.member?.id, b.mine, b.mine ? "" : b.search.trim(), b.sort, b.adult, b.missing, b.who]);
 
 function openList(fresh) {
   const k = key();
@@ -60,19 +63,20 @@ async function more(l, fresh) {
   l.end.replaceChildren(...(l.page ? [] : [el("div", { class: "grid wide" }, Array.from({ length: 12 }, () => el("div", { class: "card ghost" }, el("span", { class: "pic" }))))]));
   try {
     let page;
+    const [cat, member, , q, sort, adult, missing, who] = JSON.parse(l.key);
     if (b.mine && l.key === key()) {
       const mods = await api("gb/installed");
-      const rank = { update: 0, installed: 1, "": 2 };
+      const rank = { update: 0, busy: 0, installed: 1, "": 2 };
       mods.sort((x, y) => rank[standing(x)] - rank[standing(y)] || y.updated - x.updated);
       b.updates = mods.filter((c) => standing(c) === "update").length;
       page = { mods, total: mods.length, more: false };
       renderPane();
     } else {
-      const [cat, member, , q, sort] = JSON.parse(l.key);
       const p = new URLSearchParams({ page: l.page + 1, sort });
       if (cat) p.set("cat", cat);
       if (member) p.set("member", member);
       if (q) p.set("q", q);
+      if (who) p.set("who", who);
       if (fresh) p.set("fresh", 1);
       page = await api("gb/list?" + p);
     }
@@ -81,7 +85,7 @@ async function more(l, fresh) {
     l.total = page.total;
     // New mods push others to the next page, so the same mod can come twice.
     if (page.similar && page.mods.length) l.grid.before(el("p", { class: "dim similar" }, "Nothing has this in its name. These are similar:"));
-    const cards = page.mods.filter((c) => !l.ids.has(c.id) && !(b.hideAdult && c.adult && !b.mine));
+    const cards = page.mods.filter((c) => !l.ids.has(c.id) && (b.mine || (adult === "hide" ? !c.adult : adult === "only" ? c.adult : true) && !(missing && installed(c.id).length)));
     for (const c of cards) l.ids.add(c.id);
     l.cards.push(...cards);
     l.grid.append(...cards.map(card));
@@ -107,14 +111,14 @@ function image(src, adult, extra = "") {
 
 function badge(c) {
   const s = standing(c);
-  return s ? el("span", { class: "tagged " + s }, s === "update" ? "Update available" : "Installed") : null;
+  return s && s !== "busy" ? el("span", { class: "tagged " + s }, s === "update" ? "Update available" : "Installed") : null;
 }
 
 function card(c) {
   let ahead;
   const s = standing(c);
   return el("div", {
-    class: "card gb", "data-id": c.id,
+    class: "card gb", "data-id": c.id, "data-s": s,
     onpointerenter: () => { ahead = setTimeout(() => api("gb/mod?id=" + c.id).catch(() => {}), 160); }, // ready before the click
     onpointerleave: () => clearTimeout(ahead),
   },
@@ -126,16 +130,48 @@ function card(c) {
       el("span", { class: "dim", title: c.likes + " likes" }, icon("like"), compact.format(c.likes)),
       c.downloads ? el("span", { class: "dim", title: c.downloads + " downloads" }, icon("download"), compact.format(c.downloads))
         : el("span", { class: "dim", title: c.views + " views" }, icon("eye"), compact.format(c.views)),
-      el("button", { "aria-label": (s === "update" ? "Update " : "Install ") + c.name, onclick: guard(() => startInstall(c.id, 0, c)) }, s === "update" ? "Update" : s ? "Reinstall" : "Install")));
+      action(c)));
+}
+
+// Install, Update or Remove, whichever fits the mod now.
+function action(c, extra = "") {
+  const s = standing(c), text = { busy: busy.get(c.id) ? "Updating\u2026" : "Installing\u2026", update: "Update", installed: "Remove", "": "Install" }[s];
+  return el("button", {
+    class: (extra + (s === "installed" ? " remove" : extra ? " main" : "")).trim() || null, disabled: s === "busy", "aria-label": extra ? null : text + " " + c.name,
+    title: s === "installed" ? "Take this mod out of the mods folder. History can bring it back." : null,
+    onclick: guard(() => (s === "installed" ? removeInstalled(c) : startInstall(c.id, 0, c))),
+  }, text);
+}
+
+async function removeInstalled(c) {
+  let mods = installed(c.id);
+  if (mods.length > 1) {
+    const pick = new Set(mods);
+    let ok;
+    const body = el("fieldset", {}, el("legend", {}, "Which ones?"), mods.map((m) => el("label", { class: "choice" }, el("input", {
+      type: "checkbox", checked: true, onchange: (e) => { if (e.target.checked) pick.add(m); else pick.delete(m); ok.disabled = !pick.size; },
+    }), el("span", {}, m.category + " / " + m.name, el("span", { class: "dim" }, m.active ? "enabled" : "disabled")))));
+    const yes = await new Promise((done) => show(true, "Remove " + c.name, body, (close) => [
+      el("button", { onclick: () => close(false) }, "Cancel"), ok = el("button", { class: "main", autofocus: true, onclick: () => close(true) }, "Remove")], done));
+    if (!yes) return;
+    mods = [...pick];
+  }
+  if (mods.length) await removeMods(mods);
 }
 
 // Installing changes only the badges, so the cards stay where they are.
 export function refreshBadges() {
-  for (const l of lists.values()) {
+  for (const [k, l] of lists) {
+    if (l !== list && JSON.parse(k)[2]) { lists.delete(k); continue; } // the list of installed mods is made again
     l.cards.forEach((c, i) => {
       const old = l.grid.children[i], s = standing(c);
-      if (old && old.dataset.s !== s && (old.dataset.s || s)) { const n = card(c); n.dataset.s = s; old.replaceWith(n); }
+      if (old && old.dataset.s !== s) {
+        const had = old.contains(document.activeElement), n = card(c);
+        old.replaceWith(n);
+        if (had) (n.querySelector(".foot button:enabled") || n.querySelector(".open")).focus({ preventScroll: true });
+      }
     });
+    if (l === list && b.mine) b.updates = l.cards.filter((c) => standing(c) === "update").length;
   }
   if (b.mod && state.view === "browse") aside();
 }
@@ -143,7 +179,7 @@ export function refreshBadges() {
 function count() {
   const n = $("#count");
   if (!n || !list) return;
-  n.textContent = !list.page ? "" : b.hideAdult && !b.mine ? list.cards.length + " shown" : list.total ? new Intl.NumberFormat("en").format(list.total) + (list.total === 1 ? " mod" : " mods") : "";
+  n.textContent = !list.page ? "" : (b.adult || b.missing) && !b.mine ? list.cards.length + " shown" : list.total ? new Intl.NumberFormat("en").format(list.total) + (list.total === 1 ? " mod" : " mods") : "";
 }
 
 /* ---------- the page with the list ---------- */
@@ -165,23 +201,19 @@ export async function renderBrowse() {
     fill(true);
   });
   const title = el("h2"), filters = el("div", { class: "filters" }), body = el("div");
-  main.replaceChildren(el("div", { class: "list" }, el("div", { class: "head" }, title, el("span", { class: "grow" }), search), filters, body));
+  main.replaceChildren(el("div", { class: "list" }, el("div", { class: "head" }, title, el("span", { class: "dim", id: "count" }), el("span", { class: "grow" }), search), filters, body));
 
   function fill(top, fresh) {
     if (list && body.contains(list.node)) list.y = main.scrollTop;
     openList(fresh);
-    title.textContent = b.mine ? "Installed from GameBanana" : b.member ? "Mods by " + b.member.name : name(b.cat) || "Browse mods";
+    title.textContent = b.mine ? "Installed from GameBanana" : b.member ? "Mods by " + b.member.name : b.who ? name(b.cat) + ": " + name(b.who) : name(b.cat) || "Browse mods";
     filters.replaceChildren(
-      el("span", { class: "dim", id: "count" }),
-      b.member ? el("button", { class: "quiet", onclick: guard(() => goBrowse({ cat: 0 })) }, "Show all authors") : "",
+      ...(b.mine ? [] : [kindMenu(), whoMenu(), showMenu(() => fill(true))]),
+      b.member ? el("button", { class: "quiet", onclick: guard(() => goBrowse({ cat: b.cat, who: b.who })) }, "Show all authors") : "",
       el("div", { class: "right" },
-        b.mine ? null : el("label", { class: "check" }, el("input", {
-          type: "checkbox", checked: b.hideAdult,
-          onchange: guard(async (e) => { b.hideAdult = e.target.checked; fill(true); await api("browse", { hideAdult: b.hideAdult }); }),
-        }), "Hide adult mods"),
-        el("button", { class: "with", title: "Look for new mods now", onclick: () => fill(true, true) }, icon("refresh"), "Refresh"),
+        el("button", { class: "with only", title: "Look for new mods now", "aria-label": "Refresh", onclick: () => fill(true, true) }, icon("refresh")),
         b.mine ? null : dropMenu("sort", "Sort: ", sortNames[b.sort], [Object.entries(sortNames).map(([k, text]) => [text, k === b.sort, guard(async () => {
-          b.sort = k; fill(true); $(".menu > button").focus(); await api("browse", { sort: k });
+          b.sort = k; fill(true); focusMenu("sort"); await api("browse", { sort: k });
         })])])));
     body.replaceChildren(list.node);
     count();
@@ -189,7 +221,45 @@ export async function renderBrowse() {
     if (list.more) watcher.observe(list.end);
     main.scrollTop = top ? 0 : list.y;
   }
+  b.refill = fill;
   fill();
+}
+
+/* ---------- filters ---------- */
+
+const focusMenu = (which) => $("[data-menu=" + which + "] > button")?.focus();
+// The category with all characters is by far the biggest one.
+const skins = () => (b.cats || []).reduce((x, c) => (c.count > (x?.count || 0) ? c : x), null);
+const inside = (c, id) => Boolean(c) && all([c]).some((k) => k.id === id);
+const kinds = () => (b.cats || []).flatMap((c) => [c, ...(c.kids.length > 3 ? [] : c.kids)]).filter((c) => c.count);
+const kind = () => (kinds().find((c) => c.id === b.cat) || (b.cats || []).find((c) => inside(c, b.cat)))?.id || 0;
+const who = () => b.who || (b.cat !== skins()?.id && inside(skins(), b.cat) ? b.cat : 0);
+
+function kindMenu() {
+  const now = kind(), set = (id) => guard(async () => {
+    const w = who();
+    await goBrowse(!id ? { member: b.member } : id === skins().id ? { cat: w || id, member: b.member } : { cat: id, who: w, member: b.member });
+    focusMenu("kind");
+  });
+  return dropMenu("mods", "Kind: ", now ? name(now) : "All", [[["All", !now, set(0)]], [...kinds()].sort((x, y) => y.count - x.count).map((c) => [c.name, c.id === now, set(c.id)])]);
+}
+
+// A character has a category of its own for skins. For UI and other mods, the names tell.
+function whoMenu() {
+  const now = who(), k = kind(), skin = !k || k === skins()?.id, set = (id) => guard(async () => {
+    await goBrowse(skin ? { cat: id || k, member: b.member } : { cat: b.cat, who: id, member: b.member });
+    focusMenu("character");
+  });
+  const list = all(skins()?.kids || []).filter((c) => c.count).sort((x, y) => x.name.localeCompare(y.name));
+  return dropMenu("", "Character: ", now ? name(now) : "All", [[["All", !now, set(0)]], list.map((c) => [c.name, c.id === now, set(c.id)])], "Find a character");
+}
+
+function showMenu(fill) {
+  const set = (change) => guard(async () => { Object.assign(b, change); fill(); focusMenu("show"); if ("adult" in change) await api("browse", { hideAdult: b.adult === "hide" }); });
+  const title = b.adult && b.missing ? "2 filters" : b.missing ? "Not installed" : { "": "Everything", hide: "No adult mods", only: "Only adult mods" }[b.adult];
+  return dropMenu("eye", "Show: ", title, [
+    [["Adult mods too", !b.adult, set({ adult: "" })], ["No adult mods", b.adult === "hide", set({ adult: "hide" })], ["Only adult mods", b.adult === "only", set({ adult: "only" })]],
+    [["Installed mods too", !b.missing, set({ missing: false })], ["Only mods I do not have", b.missing, set({ missing: true })]]]);
 }
 
 main.addEventListener("scroll", () => { if (state.view === "browse" && !b.mod && list && main.contains(list.node)) list.y = main.scrollTop; }, { passive: true });
@@ -219,22 +289,22 @@ let asking = false;
 async function loadCats() {
   if (asking) return;
   asking = true;
-  try { b.cats = await api("gb/categories"); const most = Math.max(...b.cats.map((c) => c.count)); for (const c of b.cats) if (c.count < most) closed.add(c.id); if (state.view === "browse") { renderPane(); const t = $(".head h2"); if (t && !b.mod && b.cat) t.textContent = name(b.cat); } } catch { setTimeout(() => { asking = false; if (state.view === "browse") loadCats(); }, 15000); return; }
+  try { b.cats = await api("gb/categories"); const most = Math.max(...b.cats.map((c) => c.count)); for (const c of b.cats) if (c.count < most) closed.add(c.id); if (state.view === "browse") { renderPane(); if (!b.mod && !dialog.open && $("[data-menu=kind]")) b.refill?.(); } } catch { setTimeout(() => { asking = false; if (state.view === "browse") loadCats(); }, 15000); return; }
   asking = false;
 }
 
-export async function goBrowse({ cat = 0, member = null, mine = false }) {
-  const same = state.view === "browse" && !b.mod && b.cat === cat && b.member?.id === member?.id && b.mine === mine;
+export async function goBrowse({ cat = 0, who = 0, member = null, mine = false }) {
+  const same = state.view === "browse" && !b.mod && b.cat === cat && b.who === who && b.member?.id === member?.id && b.mine === mine;
   if (same) { main.scrollTop = 0; return; }
-  Object.assign(b, { cat, member, mine, mod: null });
-  if (member || mine) b.search = "";
+  if (mine || member && member.id !== b.member?.id) b.search = "";
+  Object.assign(b, { cat, who, member, mine, mod: null });
   visit();
   await render();
 }
 
 // Puts back what a step in the window's history showed.
 export function restore(to) {
-  Object.assign(b, { cat: to.cat, member: to.member, mine: to.mine });
+  Object.assign(b, { cat: to.cat, who: to.who || 0, member: to.member, mine: to.mine });
   if (to.id !== (b.mod?.id || 0)) b.mod = to.id ? { id: to.id } : null;
 }
 export function closePage() { b.mod = null; }
@@ -288,8 +358,8 @@ function aside() {
   side.replaceChildren(
     ...mine.map((x) => el("div", { class: "mine" }, el("div", {}, el("strong", {}, isOld(x, m) ? "Update available" : "Installed"), el("p", { class: "dim" }, x.category + ", " + (x.active ? "enabled" : "disabled"))),
       el("button", { onclick: guard(() => showInstalled(x.key)) }, "Show"))),
-    now.length ? el("button", { class: s === "installed" ? "big" : "main big", onclick: guard(() => startInstall(m.id)) }, s === "update" ? "Update" : s ? "Install again" : "Install")
-      : el("p", { class: "dim" }, "The author offers no file here."),
+    now.length || s === "installed" ? action(m, "big") : el("p", { class: "dim" }, "The author offers no file here."),
+    s === "update" ? el("button", { class: "remove", onclick: guard(() => removeInstalled(m)) }, "Remove") : "",
     el("div", { class: "facts" },
       el("div", { class: "fact" }, el("span", { class: "dim" }, "Author"), el("button", { class: "link", title: "Show this author's mods", onclick: guard(() => goBrowse({ member: { id: m.memberId, name: m.author } })), disabled: !m.memberId }, m.author)),
       fact("Category", m.category), fact("Version", m.version), fact("Updated", new Date(m.updated * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })),
@@ -459,10 +529,17 @@ export async function watch() {
       const ds = await api("downloads");
       const done = ds.filter((d) => d.state === "done" && !told.has(d.id));
       for (const d of done) told.add(d.id);
+      for (const d of done) busy.delete(d.mod);
       if (done.length && !dialog.open) {
         await load();
         refreshBadges();
         if (state.view === "mods" && !state.mod) state.refill?.(); else renderPane();
+      }
+      const now = ds.filter((d) => d.state !== "done" && d.state !== "failed");
+      if (now.length !== busy.size || now.some((d) => !busy.has(d.mod))) {
+        busy.clear();
+        for (const d of now) busy.set(d.mod, d.update);
+        refreshBadges();
       }
       for (const d of done) {
         toast(d.name + (d.update ? " is updated" : " is installed") + (d.on ? ". Press F10 in game." : d.update ? "." : " and disabled.") + (d.leftOut ? " Left out " + d.leftOut.length + (d.leftOut.length === 1 ? " program." : " programs.") : ""),

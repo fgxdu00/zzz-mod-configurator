@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -248,6 +249,9 @@ func (s *Server) routes() http.Handler {
 		if in.What == "data" {
 			return none{}, s.Open(a.Store.Dir)
 		}
+		if in.What == "kept" {
+			return none{}, s.Open(filepath.Join(a.Store.Dir, "kept"))
+		}
 		m := a.Mod(in.Mod)
 		if m == nil {
 			return nil, errors.New("that mod is not in the mods folder any more")
@@ -277,8 +281,16 @@ func (s *Server) browse(mux *http.ServeMux) {
 	get("/api/gb/categories", func(r *http.Request, _ func(string) int) (any, error) { return a.Categories(r.Context()) })
 	get("/api/gb/list", func(r *http.Request, num func(string) int) (any, error) {
 		q := r.URL.Query()
-		return a.GB.List(r.Context(), gamebanana.Query{Category: num("cat"), Member: num("member"), Search: q.Get("q"),
-			Sort: q.Get("sort"), Page: num("page"), Fresh: q.Get("fresh") != ""})
+		in := gamebanana.Query{Category: num("cat"), Member: num("member"), Search: q.Get("q"),
+			Sort: q.Get("sort"), Page: num("page"), Fresh: q.Get("fresh") != ""}
+		if who := num("who"); who > 0 {
+			cats, err := a.Categories(r.Context())
+			if err != nil {
+				return nil, err
+			}
+			return a.GB.About(r.Context(), in, gamebanana.Words(cats, who))
+		}
+		return a.GB.List(r.Context(), in)
 	})
 	get("/api/gb/mod", func(r *http.Request, num func(string) int) (any, error) {
 		return a.GB.Mod(r.Context(), num("id"), r.URL.Query().Get("fresh") != "")
@@ -290,6 +302,11 @@ func (s *Server) browse(mux *http.ServeMux) {
 	get("/api/gb/installed", func(r *http.Request, _ func(string) int) (any, error) { return a.InstalledCards(r.Context()) })
 	get("/api/downloads", func(*http.Request, func(string) int) (any, error) { return a.Downloads(), nil })
 
+	get("/api/kept", func(*http.Request, func(string) int) (any, error) {
+		n, size := a.Kept()
+		return map[string]any{"count": n, "size": size}, nil
+	})
+	mux.HandleFunc("POST /api/remove", post(func(in struct{ Mod string }) (any, error) { return a.Remove(in.Mod) }))
 	mux.HandleFunc("POST /api/install", post(func(in app.InstallRequest) (any, error) { return a.Install(in) }))
 	mux.HandleFunc("POST /api/downloads/drop", post(func(in struct{ ID int }) (any, error) {
 		a.Drop(in.ID)

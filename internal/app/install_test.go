@@ -303,3 +303,37 @@ func TestPictureSizes(t *testing.T) {
 		t.Error(kind, c, err, e)
 	}
 }
+
+func TestRemoveAndBringBack(t *testing.T) {
+	l := newLab(t)
+	mods := l.lib.Dir
+	id := l.lib.Mods[0].ID
+	dir := filepath.Join(mods, filepath.FromSlash(id))
+	e, err := l.Remove(id)
+	if err != nil || !gone(dir) || l.lib.Find(id) != nil {
+		t.Fatal("not removed", err)
+	}
+	if n, size := l.Kept(); n != 1 || size == 0 {
+		t.Error("kept", n, size)
+	}
+	if _, err := l.Remove(id); err == nil {
+		t.Error("removed twice")
+	}
+	// Meanwhile a mod of the same name came in, switched off.
+	category, name, _ := strings.Cut(id, "/")
+	other := filepath.Join(mods, category, "DISABLED_"+name)
+	os.MkdirAll(other, 0o755)
+	os.WriteFile(filepath.Join(other, "a.ini"), []byte("[Constants]"), 0o644)
+	if err := l.Undo(e.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if gone(dir+" (2)") || gone(other) {
+		t.Error("the mod did not come back next to the new one")
+	}
+	if n, _ := l.Kept(); n != 0 {
+		t.Error("still kept", n)
+	}
+	if err := l.Undo(e.ID, false); err == nil {
+		t.Error("undone twice")
+	}
+}

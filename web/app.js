@@ -1,4 +1,4 @@
-import { applySettings, closePage, openPage, paneItems, place as browsePlace, refreshBadges, renderBrowse, restore, watch } from "./browse.js";
+import { applySettings, closePage, openPage, paneItems, place as browsePlace, refreshBadges, renderBrowse, restore, size, watch } from "./browse.js";
 import { $, main, dialog, el, icon, api } from "./ui.js";
 
 const toastBox = $("#toast");
@@ -221,13 +221,17 @@ function sortMenu(fill) {
 }
 
 // A button that opens a list. Each group holds entries of name, chosen or not, and what to do.
-export function dropMenu(shape, before, title, groups) {
+// With find, a box on top narrows the list down.
+export function dropMenu(shape, before, title, groups, find) {
   const item = ([text, on, run]) => el("button", { role: "menuitemradio", "aria-checked": String(on), onclick: run }, el("span", { class: "tick" }, on ? icon("check") : null), text);
-  const list = el("div", { class: "items", role: "menu", "aria-label": before + title, hidden: true }, groups.map((g, i) => [i ? el("hr") : null, g.map(item)]));
+  const narrow = (text) => { for (const n of list.querySelectorAll("[role=menuitemradio]")) n.hidden = !n.textContent.toLowerCase().includes(text.trim().toLowerCase()); };
+  const box2 = find ? el("input", { type: "search", placeholder: find, "aria-label": find, spellcheck: "false", oninput: (e) => narrow(e.target.value),
+    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); if (box2.value.trim()) list.querySelector("button:not([hidden])")?.click(); } } }) : null;
+  const list = el("div", { class: "items", role: "menu", "aria-label": before + title, hidden: true }, box2, groups.map((g, i) => [i ? el("hr") : null, g.map(item)]));
   const show = (on) => { list.hidden = !on; button.setAttribute("aria-expanded", String(on)); };
-  const button = el("button", { "aria-haspopup": "menu", "aria-expanded": "false", onclick: () => { show(list.hidden); if (!list.hidden) list.querySelector("[aria-checked=true]").focus(); } },
-    icon(shape), el("span", {}, el("span", { class: "dim" }, before), title));
-  const box = el("div", { class: "menu" }, button, list);
+  const button = el("button", { "aria-haspopup": "menu", "aria-expanded": "false", onclick: () => { show(list.hidden); if (!list.hidden) { list.querySelector("[aria-checked=true]")?.focus(); if (box2) { box2.value = ""; narrow(""); box2.focus({ preventScroll: true }); } } } },
+    shape ? icon(shape) : null, el("span", {}, el("span", { class: "dim" }, before), title));
+  const box = el("div", { class: "menu", "data-menu": before.replace(/\W+/g, "").toLowerCase() }, button, list);
   box.addEventListener("focusout", (e) => { if (!box.contains(e.relatedTarget)) show(false); });
   box.addEventListener("keydown", (e) => { if (!list.hidden) menuKeys(e, list, () => { show(false); button.focus(); }); });
   return box;
@@ -241,10 +245,11 @@ export function sinceText(t) {
 }
 
 function menuKeys(e, list, close) {
-  const all = [...list.querySelectorAll("button")], i = all.indexOf(document.activeElement);
+  const all = [...list.querySelectorAll("button:not([hidden])")], i = all.indexOf(document.activeElement);
   if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+  else if (!all.length) return;
   else if (e.key === "ArrowDown") { e.preventDefault(); all[(i + 1) % all.length].focus(); }
-  else if (e.key === "ArrowUp") { e.preventDefault(); all[(i - 1 + all.length) % all.length].focus(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); all[(Math.max(i, 0) - 1 + all.length) % all.length].focus(); }
 }
 
 async function copyText(text) {
@@ -514,7 +519,13 @@ function renderMod() {
       m.url ? el("button", { onclick: guard(async () => {
         const id = /^https:\/\/gamebanana\.com\/mods\/(\d+)/.exec(m.url)?.[1];
         if (!id) await api("open", { mod: m.id, what: "page" }); else if (await leave()) await openPage(Number(id));
-      }) }, "Open mod page") : null));
+      }) }, "Open mod page") : null,
+      el("button", { class: "remove", title: "Take this mod out of the mods folder. History can bring it back.", onclick: guard(async () => {
+        if (!(await leave())) return;
+        state.edits = {};
+        state.hide = null;
+        if (await removeMods([m])) history.back();
+      }) }, "Remove")));
 
   const content = el("div", {},
     el("section", {},
@@ -713,6 +724,28 @@ async function reload() {
   main.scrollTop = y;
 }
 
+// Takes mods out of the mods folder. They are kept, so this needs no question, only a way back.
+export async function removeMods(mods) {
+  const gone = [];
+  let problem;
+  for (const m of mods) try { gone.push(await api("remove", { mod: m.id })); } catch (e) { problem = e; }
+  await load();
+  refreshBadges();
+  renderPane();
+  if (problem) throw problem;
+  toast((mods.length === 1 ? mods[0].name + " is" : mods.length + " mods are") + " removed." + (mods.some((m) => m.active) ? " Press F10 in game." : ""), {
+    label: "Undo", run: guard(async () => {
+      try { for (const e of gone) await api("undo", { id: e.id }); } finally {
+        await load();
+        refreshBadges();
+        if (state.view === "browse") renderPane(); else if (!state.mod) await render();
+      }
+      toast((mods.length === 1 ? mods[0].name + " is" : mods.length + " mods are") + " back.");
+    }),
+  });
+  return true;
+}
+
 async function undo(entry, force = false) {
   try {
     await api("undo", { id: entry.id, force });
@@ -766,7 +799,7 @@ async function renderHistory() {
 /* ---------- settings ---------- */
 
 async function renderSettings() {
-  const { settings, dataDir } = await api("settings");
+  const [{ settings, dataDir }, kept] = await Promise.all([api("settings"), api("kept")]);
   const dir = el("input", { type: "text", value: settings.modsDir, "aria-label": "Mods folder", placeholder: "Paste the path of your mod manager or Mods folder" });
   main.replaceChildren(el("div", { class: "page" }, el("h2", {}, "Settings"),
     el("form", {
@@ -781,7 +814,11 @@ async function renderSettings() {
       onchange: guard(async (e) => { await api("blur", { on: e.target.checked }); state.blur = e.target.checked; }),
     }), "Blur pictures of mods marked NSFW")),
     el("div", { class: "setting" }, el("h3", {}, "Backups and presets"), el("p", { class: "dim" }, dataDir),
-      el("div", {}, el("button", { onclick: guard(() => api("open", { what: "data" })) }, "Open folder")))));
+      el("div", {}, el("button", { onclick: guard(() => api("open", { what: "data" })) }, "Open folder"))),
+    el("div", { class: "setting" }, el("h3", {}, "Removed mods and old versions"),
+      el("p", { class: "dim" }, kept.count ? kept.count + (kept.count === 1 ? " folder, " : " folders, ") + size(kept.size) + ". They stay here so History can bring them back. If you need the space, delete folders there yourself; History cannot bring those back."
+        : "None yet. Mods you remove or update are kept, so History can bring them back."),
+      kept.count ? el("div", {}, el("button", { onclick: guard(() => api("open", { what: "kept" })) }, "Open folder")) : null)));
 }
 
 /* ---------- start ---------- */

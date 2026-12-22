@@ -284,3 +284,11 @@ progress::-webkit-progress-bar { background: var(--raise); }
 progress::-webkit-progress-value { background: var(--accent); transition: width .3s; }
 @media (max-width: 1060px) { .gbmod { grid-template-columns: minmax(0, 1fr) 230px; padding-inline: 18px; gap: 8px 20px; } }
 .similar { margin-bottom: 14px; }
+.menu .items { max-height: min(420px, 62vh); overflow-y: auto; }
+.menu .items input { width: 100%; position: sticky; top: 0; z-index: 1; margin-bottom: 4px; background: #333; }
+.menu .items button { white-space: nowrap; }
+.menu > button > span { white-space: nowrap; }
+.filters > .menu > .items { left: 0; right: auto; }
+.filters > .menu > button { padding-left: 12px; }
+.with.only { padding-inline: 9px; }
+.remove:not(:disabled) { color: var(--bad); }

@@ -316,6 +316,39 @@ func (a *App) swap(e *store.Entry, from string) error {
 	return nil
 }
 
+// Remove takes a mod out of the mods folder and keeps it, so that the history can bring it back.
+func (a *App) Remove(id string) (*store.Entry, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.scan(); err != nil {
+		return nil, err
+	}
+	m := a.lib.Find(id)
+	if m == nil {
+		return nil, errors.New("that mod is not in the mods folder any more")
+	}
+	e := &store.Entry{Title: "Removed " + m.Name, Swap: &store.Swap{Out: m.ID, Kept: a.keptName()}}
+	if err := a.swap(e, ""); err != nil {
+		return nil, err
+	}
+	return e, a.scan()
+}
+
+// Kept returns how many removed mods and old versions there are, and their size.
+func (a *App) Kept() (n int, size int64) {
+	dir := filepath.Join(a.Store.Dir, "kept")
+	es, _ := os.ReadDir(dir)
+	filepath.WalkDir(dir, func(_ string, e fs.DirEntry, err error) error {
+		if err == nil && e.Type().IsRegular() {
+			if i, err := e.Info(); err == nil {
+				size += i.Size()
+			}
+		}
+		return nil
+	})
+	return len(es), size
+}
+
 // undoSwap takes the mod that came in out again, keeps it, and brings back the one that went out.
 func (a *App) undoSwap(e *store.Entry) error {
 	back := &store.Entry{Title: "Undid: " + strings.TrimPrefix(e.Title, "Undid: "), Swap: &store.Swap{}}
@@ -333,6 +366,11 @@ func (a *App) undoSwap(e *store.Entry) error {
 			return errors.New("the kept copy of the old version is gone")
 		}
 		back.Swap.In = e.Swap.Out
+		if e.Swap.In == "" && a.lib.Find(e.Swap.Out) != nil { // the same mod was installed again since
+			category, folder, _ := strings.Cut(e.Swap.Out, "/")
+			name := library.Clean(folder)
+			back.Swap.In = category + "/" + strings.TrimSuffix(folder, name) + a.freeName(category, name)
+		}
 	}
 	if err := a.swap(back, from); err != nil {
 		return err

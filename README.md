@@ -7,6 +7,8 @@ It never deletes any part of a mod.
 
 - **Browse** GameBanana: search, categories, sorting, pictures, description and comments. Install a mod or
   one of its files with a click (zip, 7z and rar) or put several files together into one mod, see which mods you have and which have an update.
+  Filter by kind (skins, UI, other), character, adult mods, and mods you do not have yet.
+- **Remove** a mod, on its page or in Browse. It leaves the mods folder; History can bring it back.
 - **Enable or disable** mods, with a switch on every mod.
 - **Bake**: locks the look you picked and switches the mod's hotkeys off. Works on many mods at once.
 - **Unbake**: brings the hotkeys back and keeps your look. Also works on files baked by ZZ Bind Manager.
@@ -38,7 +40,7 @@ The window needs Microsoft Edge WebView2, which is part of Windows 11. Without i
 - Installing puts one new folder into `Mods\<Character>`, with the `mod.json` and pictures FlairX uses. New mods are
   disabled unless you tick the box. Programs and scripts in an archive are left out.
 - Updating takes the old folder out as a whole and keeps it in `data\kept`. Undoing an install does the same with the
-  new one. Nothing in there is ever deleted by the app.
+  new one. Removing a mod does it too. Nothing in there is ever deleted by the app; Settings shows its size.
 - Next to the app, in `data`: settings, presets, history and a copy of every file from before each save.
   Keep this folder.
 

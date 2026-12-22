@@ -24,7 +24,8 @@ It never deletes any part of a mod.
 - **Bake**: locks the look you picked and switches the mod's hotkeys off. Works on many mods at once.
 - **Unbake**: brings the hotkeys back and keeps your look. Also works on files baked by ZZ Bind Manager.
 - **Hotkeys**: change a key or switch it off. The app warns if something else uses that key.
-- **"Created by" message**: hides the green text at the bottom left.
+- **"Created by" message**: hides the green text at the bottom left. **Remove credits** on the Mods page does it for all
+  installed mods with one click, and History brings the text back.
 - **Conflicts**: hotkeys shared by several mods, by the mod loader or by the game; two mods that change
   the same part; baked mods the game still overrides; missing files; bakes lost in a mod update.
 - **Presets**: saves a look under a name.

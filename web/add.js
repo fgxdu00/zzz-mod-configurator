@@ -47,6 +47,13 @@ const pickFolder = (use) => pick({ webkitdirectory: true }, (files) => {
 
 /* ---------- the window ---------- */
 
+// A click next to the window closes it. The press has to start there too, so that selecting
+// text and letting go outside does not.
+let closeOutside = null, pressed = false;
+const outside = (e) => { const r = dialog.getBoundingClientRect(); return e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+dialog.addEventListener("pointerdown", (e) => { pressed = e.button === 0 && outside(e); });
+dialog.addEventListener("click", (e) => { if (pressed && outside(e)) closeOutside?.(); pressed = false; });
+
 // Asks for files first. With old, the mod becomes the newer version of that one.
 export async function addMod(old) {
   const items = await new Promise((done) => {
@@ -58,8 +65,9 @@ export async function addMod(old) {
       el("p", { class: "dim" }, "zip, 7z, rar, tar or the unpacked mod. For a folder, Windows may ask whether to upload the files. They only go into this app, and yours stay where they are.")),
     (shut) => [el("button", { onclick: () => shut(null) }, "Cancel")], done);
     dropInto = use;
+    closeOutside = () => close(null);
   });
-  dropInto = null;
+  dropInto = closeOutside = null;
   if (items) await addItems(items, old);
 }
 
@@ -115,7 +123,7 @@ async function form(item, old, count) {
           bar.value = (got += f.size) / ((total + (picture?.size || 0)) || 1);
         }
       }));
-      if (stop) return;
+      if (stop) { api("add/cancel", { id: running }).catch(() => {}); return; }
       await api("add/finish", { id: running, name: title.value, category: folder.value, on: on.checked, replace: replace.value });
       running = "";
       watch();
@@ -139,7 +147,9 @@ async function form(item, old, count) {
   });
   fillOld();
   ready();
+  closeOutside = () => { if (!running) shut(false); }; // not in the middle of copying
   const yes = await added;
+  closeOutside = null;
   if (!yes) { stop = true; if (running) api("add/cancel", { id: running }).catch(() => {}); }
   return yes;
 }

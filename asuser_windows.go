@@ -183,7 +183,12 @@ func windowAsUser(url, data string, quit <-chan struct{}) error {
 
 // noteWindow leaves a trace of why the window has administrator rights after all.
 func noteWindow(data, text string) {
-	os.WriteFile(filepath.Join(data, "window.log"), []byte(time.Now().Format(time.DateTime)+" "+text+"\n"), 0o644)
+	f, err := os.OpenFile(filepath.Join(data, "window.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintln(f, time.Now().Format(time.DateTime), text)
 }
 
 var (

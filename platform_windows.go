@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -76,6 +77,10 @@ var errNoWebView = errors.New("this PC has no WebView2")
 
 // showOnly is the process that only has the window.
 func showOnly(url, data string) {
+	if f, err := os.Create(filepath.Join(data, "window.log")); err == nil {
+		debug.SetCrashOutput(f, debug.CrashOptions{}) // nobody sees it otherwise
+		f.Close()
+	}
 	if err := show(url, data, nil); err == errNoWebView {
 		os.Exit(noWebView)
 	} else if err != nil {

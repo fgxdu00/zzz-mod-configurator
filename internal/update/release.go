@@ -29,7 +29,7 @@ const (
 
 	userAgent  = "Mozilla/5.0 (compatible; ModBrowser/1.0)"
 	checkEvery = 6 * time.Hour
-	checkAgain = 30 * time.Minute // after an error
+	checkAgain = 10 * time.Minute // after an error
 	maxFile    = 300 << 20
 	quiet      = 30 * time.Second // without any data
 )

@@ -135,6 +135,7 @@ jobs:
           ./.github/package.ps1 -Exe "$t\new\ZZZ Mod Configurator.exe" -Out "$t\site" -Version 99.0.0 -Notes "- Test notes"
           go build -o "$t\hub.exe" ./internal/update/testdata/hub
           $hub = Start-Process "$t\hub.exe" -ArgumentList "127.0.0.1:8377", "`"$t\site`"", "99.0.0" -PassThru
+          (Invoke-RestMethod "http://127.0.0.1:8377/releases" -MaximumRetryCount 20 -RetryIntervalSec 1) | ConvertTo-Json -Depth 5
           $p = Start-Process $exe -ArgumentList "-releases", "http://127.0.0.1:8377", "-mods", "`"$t\ZZMI\Mods`"" -PassThru
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
           function Running {
@@ -152,6 +153,8 @@ jobs:
               if ($e) { return $e }
               Start-Sleep 1
             }
+            @($win.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition)) | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Out-Host
+            Get-ChildItem -Recurse -File "$t\app" -Exclude webview | Select-Object -First 30 FullName, Length | Out-Host
             throw "the page does not show '$name'"
           }
           function Click($name) {

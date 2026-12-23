@@ -51,11 +51,12 @@ type Download struct {
 	LeftOut  []string `json:"leftOut,omitempty"`
 	Picture  string   `json:"picture,omitempty"`
 	Adult    bool     `json:"adult"`
-	Size     int64    `json:"size"`    // of all its files
-	Written  int64    `json:"written"` // to the disk, unpacked files included
-	Told     bool     `json:"told"`    // the user knows that it is done
-	Quiet    int      `json:"quiet"`   // seconds without data while it downloads
-	Retry    int      `json:"retry"`   // seconds until the next try, while it waits for the server
+	Size     int64    `json:"size"`          // of all its files
+	Written  int64    `json:"written"`       // to the disk, unpacked files included
+	Told     bool     `json:"told"`          // the user knows that it is done
+	Quiet    int      `json:"quiet"`         // seconds without data while it downloads
+	Retry    int      `json:"retry"`         // seconds until the next try, while it waits for the server
+	Old      string   `json:"old,omitempty"` // the key of the installed mod that it replaces
 
 	want   InstallRequest
 	stop   context.CancelFunc
@@ -66,6 +67,7 @@ type Download struct {
 	turn   chan struct{} // closed when it may load; nil if it does not wait for that
 	cut    func()        // stops it so that another one can go first
 	gives  bool          // it was stopped for that
+	fresh  bool          // what is loaded has to go, and it starts over
 }
 
 type queue struct {
@@ -143,9 +145,16 @@ func (a *App) Install(r InstallRequest) (*Download, error) {
 
 func (q *queue) add(r InstallRequest) *Download {
 	q.next++
-	d := &Download{ID: q.next, Mod: r.Mod, Name: r.Name, Category: r.Category, State: "paused", On: r.On, Update: r.Replace != "", Again: r.Again && r.Replace != "", want: r, stop: func() {}}
+	d := &Download{ID: q.next, Mod: r.Mod, Name: r.Name, Category: r.Category, State: "paused", On: r.On, Update: r.Replace != "", Again: r.Again && r.Replace != "", Old: replaced(r), want: r, stop: func() {}}
 	q.list = append(q.list, d)
 	return d
+}
+
+func replaced(r InstallRequest) string {
+	if r.Replace == "" {
+		return ""
+	}
+	return library.ModKey(r.Replace)
 }
 
 // start lets a download run. The caller holds the lock of the queue.
@@ -272,16 +281,76 @@ func (a *App) ClearDone() {
 	})
 }
 
+// Want says if a mod is to be enabled once it is installed.
+func (a *App) Want(id int, on bool) error {
+	q := &a.queue
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, d := range q.list {
+		if d.ID == id && d.State != "done" {
+			d.On, d.want.On = on, on
+			return a.saveQueue()
+		}
+	}
+	return errors.New("that install is done already")
+}
+
+// StartOver throws away what is loaded and loads it again. The download keeps its place.
+func (a *App) StartOver(id int) error {
+	failed := false
+	err := errors.New("that download cannot start over now")
+	a.queue.change(func() {
+		for _, d := range a.queue.list {
+			if d.ID != id || d.Mod < 0 {
+				continue
+			}
+			switch d.State {
+			case "failed":
+				a.discard(d)
+				failed = true
+			case "paused":
+				d.fresh = true
+				a.start(d)
+			case "waiting":
+				d.fresh = true
+				if d.wake != nil {
+					close(d.wake)
+					d.wake = nil
+				}
+			case "downloading":
+				if d.cut == nil || d.paused {
+					return
+				}
+				d.fresh, d.gives = true, true
+				d.cut()
+			default:
+				return
+			}
+			d.Got, d.Written = 0, 0
+			err = a.saveQueue()
+		}
+	})
+	if failed {
+		_, err = a.Retry(id)
+	}
+	return err
+}
+
+// discard deletes what is loaded for d. Only archives from GameBanana are there, no mods.
+func (a *App) discard(d *Download) {
+	for _, f := range d.want.Files {
+		gamebanana.Discard(a.partFile(f))
+	}
+}
+
 // Drop cancels a running install, or takes a finished one off the list.
 func (a *App) Drop(id int) {
 	a.queue.change(func() {
 		a.queue.list = slices.DeleteFunc(a.queue.list, func(d *Download) bool {
 			if d.ID == id {
 				d.stop()
-				if d.State == "paused" || !d.next.IsZero() {
-					for _, f := range d.want.Files {
-						gamebanana.Discard(a.partFile(f))
-					}
+				if d.State == "paused" || d.State == "failed" || !d.next.IsZero() {
+					a.discard(d)
 				}
 				d.paused = false
 			}
@@ -298,6 +367,9 @@ func (a *App) Retry(id int) (*Download, error) {
 		for _, d := range a.queue.list {
 			if d.ID == id && d.State == "failed" {
 				r = &d.want
+			}
+			if d.ID == id && d.State == "done" && d.Mod > 0 { // it was removed since then
+				r = &InstallRequest{Mod: d.Mod, Files: d.want.Files, Name: d.Name, Category: d.Category, On: d.On}
 			}
 			if d.ID == id && d.wake != nil {
 				close(d.wake)
@@ -400,8 +472,9 @@ func (a *App) run(ctx context.Context, d *Download, work func(ctx context.Contex
 		}
 	}
 	var err error
+	mine := false // it is still its turn
 	for try := 0; ; try++ {
-		if !a.queue.wait(ctx, d) {
+		if !mine && !a.queue.wait(ctx, d) {
 			set(rest)
 			return
 		}
@@ -415,7 +488,9 @@ func (a *App) run(ctx context.Context, d *Download, work func(ctx context.Contex
 			if d.gives, d.cut = false, nil; again {
 				d.State = "waiting"
 			}
-			a.queue.free(d)
+			if mine = again && d.fresh; !mine {
+				a.queue.free(d)
+			}
 		})
 		if again {
 			try--
@@ -447,7 +522,13 @@ func (a *App) run(ctx context.Context, d *Download, work func(ctx context.Contex
 }
 
 func (a *App) install(ctx context.Context, d *Download, set func(func())) error {
-	set(func() { d.State, d.moved = "downloading", time.Now() })
+	set(func() {
+		d.State, d.moved = "downloading", time.Now()
+		if d.fresh {
+			d.fresh = false
+			a.discard(d)
+		}
+	})
 	mod, err := a.GB.Mod(ctx, d.want.Mod, true)
 	if err != nil {
 		return err
@@ -561,7 +642,10 @@ func (a *App) place(ctx context.Context, d *Download, tmp string, finish func(ol
 		if _, err := a.Library(); err != nil {
 			return err
 		}
-		if old = a.Mod(r.Replace); old == nil {
+		a.mu.Lock()
+		old = a.toReplace(r.Replace)
+		a.mu.Unlock()
+		if old == nil {
 			return errors.New("the mod to replace is not in the mods folder any more")
 		}
 	}
@@ -582,11 +666,12 @@ func (a *App) place(ctx context.Context, d *Download, tmp string, finish func(ol
 	if err := a.scan(); err != nil {
 		return err
 	}
+	set(func() { r.On = d.want.On }) // the user may have changed it in the meantime
 	category, name, on := r.Category, r.Name, r.On
 	swap := &store.Swap{}
 	title := "Installed "
 	if old != nil {
-		if old = a.lib.Find(old.ID); old == nil {
+		if old = a.toReplace(r.Replace); old == nil {
 			return errors.New("the mod to replace is not in the mods folder any more")
 		}
 		category, name, on = old.Category, old.Folder(), old.Active
@@ -612,6 +697,20 @@ func (a *App) place(ctx context.Context, d *Download, tmp string, finish func(ol
 		a.changed()
 	}
 	return a.scan()
+}
+
+// toReplace finds a mod also if it was switched on or off since, which changes its folder name. The
+// caller holds the lock.
+func (a *App) toReplace(id string) *library.Mod {
+	if m := a.lib.Find(id); m != nil {
+		return m
+	}
+	for _, m := range a.lib.Mods {
+		if library.ModKey(m.ID) == library.ModKey(id) {
+			return m
+		}
+	}
+	return nil
 }
 
 func (a *App) keptName() string {

@@ -67,6 +67,7 @@ func New() *Client {
 	t.MaxIdleConnsPerHost = 8
 	// HTTP/2 would put all parts of a file into one connection.
 	one := t.Clone()
+	one.ResponseHeaderTimeout = patience
 	one.ForceAttemptHTTP2, one.Protocols = false, new(http.Protocols)
 	one.Protocols.SetHTTP1(true)
 	one.TLSClientConfig, one.TLSNextProto = nil, nil // the copy would still offer HTTP/2 to the server

@@ -23,7 +23,7 @@ var ErrFiles = errors.New("GameBanana's file server is not answering. This is us
 var ErrChecksum = errors.New("the download arrived damaged. Try again")
 
 const (
-	stall     = 30 * time.Second // without any data
+	stall     = 30 * time.Second // without any more data
 	fileTries = 6                // about 20 seconds
 )
 
@@ -63,7 +63,7 @@ func (c *Client) Download(ctx context.Context, f File, path string, conns int, p
 		if c.Log != nil {
 			c.Log(fmt.Sprintf("     %s: %d of %d bytes, %v", f.Name, Have(f, path), f.Size, cmp.Or(err, errors.New("complete"))))
 		}
-		if err == nil || errors.Is(err, ErrNoFile) || errors.As(err, new(*os.PathError)) {
+		if err == nil || errors.Is(err, errHung) || errors.Is(err, ErrNoFile) || errors.As(err, new(*os.PathError)) {
 			return err
 		}
 		if errors.Is(err, ErrChecksum) {
@@ -131,13 +131,13 @@ func (c *Client) try(ctx context.Context, f File, path string, conns int, progre
 func (c *Client) part(ctx context.Context, f File, out *os.File, got int64, progress func(got, total int64)) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	watch := time.AfterFunc(stall, stop)
+	watch := time.AfterFunc(patience, stop)
 	defer watch.Stop()
 	head := map[string]string{}
 	if got > 0 {
 		head["Range"] = fmt.Sprintf("bytes=%d-", got)
 	}
-	res, err := c.Do(ctx, f.URL, head)
+	res, err := c.send(ctx, c.Files, f.URL, head)
 	if err != nil {
 		return ErrFiles
 	}

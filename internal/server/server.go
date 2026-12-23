@@ -493,6 +493,13 @@ func (s *Server) browse(mux *http.ServeMux) {
 		a.Drop(in.ID)
 		return none{}, nil
 	}))
+	mux.HandleFunc("POST /api/downloads/want", post(func(in struct {
+		ID int
+		On bool
+	}) (any, error) {
+		return none{}, a.Want(in.ID, in.On)
+	}))
+	one("over", a.StartOver)
 	mux.HandleFunc("POST /api/downloads/move", post(func(in struct{ ID, Before int }) (any, error) { return none{}, a.Move(in.ID, in.Before) }))
 	mux.HandleFunc("POST /api/downloads/retry", post(func(in struct{ ID int }) (any, error) { return a.Retry(in.ID) }))
 	mux.HandleFunc("POST /api/web", post(func(in struct{ URL string }) (any, error) {

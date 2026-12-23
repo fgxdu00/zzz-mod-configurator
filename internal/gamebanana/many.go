@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,9 +23,13 @@ const (
 	pieceTries = 3         // without any new data, before a connection gives up
 	smallPiece = 512 << 10 // a smaller one is not worth a connection of its own
 	bigPiece   = 16 << 20
-	window     = 5       // seconds over which speed is measured
-	tooSlow    = 100_000 // bytes per second: always worth asking for another server
-	saveEvery  = 5       // seconds
+	gentle     = 4                // connections until the first data arrives
+	racers     = 3                // connections that may load the same piece at the end
+	patience   = 75 * time.Second // for a server that has not answered yet. They often need long to find a file.
+	hung       = 90 * time.Second // without any data at all
+	window     = 5                // seconds over which speed is measured
+	tooSlow    = 100_000          // bytes per second: always worth asking for another server
+	saveEvery  = 5                // seconds
 	maxHops    = 6
 )
 
@@ -33,7 +38,7 @@ type piece struct {
 	At  int64 `json:"at"`
 	End int64 `json:"end"`
 
-	moves int // from one connection to another, because nothing came
+	joined time.Time // when the last connection began with it
 }
 
 // A file that is loaded over several connections has holes until it is done. It is called path+"s"
@@ -107,7 +112,7 @@ type swarm struct {
 	stop     context.CancelFunc
 
 	mu      sync.Mutex
-	todo    []piece // in order
+	todo    []*piece // in order
 	live    []*conn
 	got     int64
 	moved   time.Time          // when the last data arrived
@@ -116,13 +121,18 @@ type swarm struct {
 	servers map[string]float64 // the last speed of each server
 	failed  error              // of the disk
 	whole   bool               // the servers do not send parts of this file
+	allowed int                // connections that may load right now
+	conns   int
+	from    int64 // what was there at the start
+	fails   int   // errors since the last data
+	ticks   int   // seconds without any data
+	dead    error // nothing comes any more
 }
 
 // conn is one of the connections.
 type conn struct {
-	p       piece
+	p       *piece
 	busy    bool
-	idle    bool   // there is nothing for it to do right now
 	address string // the server it uses; empty to ask for one
 	host    string
 	cut     context.CancelFunc
@@ -146,6 +156,7 @@ var (
 	// errWhole says that the server does not send parts of this file.
 	errWhole = errors.New("the server only sends whole files")
 	errSlow  = errors.New("another server may be faster")
+	errHung  = fmt.Errorf("%w. It accepts the connection, but sends nothing", ErrFiles)
 )
 
 // many downloads the rest of a file over several connections at the same time. If the servers do not
@@ -167,10 +178,10 @@ func (c *Client) many(ctx context.Context, f File, path string, conns int, progr
 	}
 	// A busy server lets every request wait for seconds, so a few big ones are better than many small ones.
 	size := min(max(f.Size/int64(conns), smallPiece), max(c.Piece, min(f.Size/64, bigPiece)))
-	cut := []piece{}
+	cut := []*piece{}
 	for _, p := range todo {
 		for ; p.At < p.End; p.At += size {
-			cut = append(cut, piece{At: p.At, End: min(p.At+size, p.End)})
+			cut = append(cut, &piece{At: p.At, End: min(p.At+size, p.End)})
 		}
 	}
 	out, err := os.OpenFile(parts, os.O_CREATE|os.O_RDWR, 0o644)
@@ -181,7 +192,9 @@ func (c *Client) many(ctx context.Context, f File, path string, conns int, progr
 	defer stop()
 	by := *c.Files
 	by.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	s := &swarm{c: c, f: f, by: &by, out: out, progress: progress, stop: stop, todo: cut, got: f.Size - remaining(cut), moved: time.Now(), servers: map[string]float64{}}
+	s := &swarm{c: c, f: f, by: &by, out: out, progress: progress, stop: stop, todo: cut, conns: conns, allowed: min(conns, gentle), moved: time.Now(), servers: map[string]float64{}}
+	s.from = f.Size - remaining(todo)
+	s.got = s.from
 
 	var all sync.WaitGroup
 	var last error
@@ -214,7 +227,7 @@ func (c *Client) many(ctx context.Context, f File, path string, conns int, progr
 	case len(left) > 0 && !s.whole:
 		s.save(path)
 		out.Close()
-		return cmp.Or(last, ErrFiles)
+		return cmp.Or(s.dead, last, ErrFiles)
 	}
 	if len(left) > 0 {
 		err = out.Truncate(left[0].At)
@@ -235,11 +248,15 @@ func (c *Client) many(ctx context.Context, f File, path string, conns int, progr
 func (s *swarm) missing() []piece {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := append([]piece{}, s.todo...)
+	all := append([]*piece{}, s.todo...)
 	for _, n := range s.live {
-		if n.busy && n.p.At < n.p.End {
-			out = insert(out, n.p)
+		if n.busy && n.p.At < n.p.End && !slices.Contains(all, n.p) {
+			all = insert(all, n.p)
 		}
+	}
+	out := []piece{}
+	for _, p := range all {
+		out = append(out, *p)
 	}
 	// Neighbours become one.
 	k := 0
@@ -254,12 +271,12 @@ func (s *swarm) missing() []piece {
 	return out[:k]
 }
 
-func insert(list []piece, p piece) []piece {
+func insert(list []*piece, p *piece) []*piece {
 	i := 0
 	for i < len(list) && list[i].At < p.At {
 		i++
 	}
-	return append(list[:i:i], append([]piece{p}, list[i:]...)...)
+	return append(list[:i:i], append([]*piece{p}, list[i:]...)...)
 }
 
 // save writes down what is missing. The data goes to the disk first, so the list never promises too much.
@@ -276,54 +293,77 @@ func (s *swarm) save(path string) {
 }
 
 // next gives a connection something to load. Without a waiting piece it takes half of the biggest one
-// that another connection is busy with. It returns false when there is nothing left to do.
+// that another connection is busy with, and at the end it races for the last pieces. It returns false
+// when there is nothing left to do.
 func (s *swarm) next(ctx context.Context, n *conn) bool {
 	for {
 		s.mu.Lock()
-		if ctx.Err() != nil || s.whole || s.failed != nil {
+		if ctx.Err() != nil || s.whole || s.failed != nil || s.dead != nil {
 			s.mu.Unlock()
 			return false
 		}
-		if len(s.todo) > 0 {
-			n.p, n.busy, n.idle, s.todo = s.todo[0], true, false, s.todo[1:]
-			s.mu.Unlock()
-			return true
-		}
-		var big *conn
+		busy := 0
 		for _, o := range s.live {
-			if o != n && o.busy && (big == nil || o.p.End-o.p.At > big.p.End-big.p.At) {
-				big = o
+			if o.busy {
+				busy++
 			}
 		}
-		if big == nil {
+		if busy == 0 && len(s.todo) == 0 {
 			s.mu.Unlock()
 			return false
 		}
-		if rest := big.p.End - big.p.At; rest >= min(2*smallPiece, s.c.Piece) {
-			mid := big.p.End - rest/2
-			n.p, n.busy, n.idle = piece{At: mid, End: big.p.End}, true, false
-			big.p.End = mid
-			s.mu.Unlock()
-			return true
-		}
-		// Nothing is left to share. A connection that still waits for its first byte loses its piece
-		// to one whose server has just answered, a bit later every time.
-		for _, o := range s.live {
-			if o != n && o.busy && o.first && o.cut != nil && n.rate >= tooSlow && n.rate > 2*o.rate && time.Since(o.since) > 2*time.Second<<o.p.moves {
-				n.p, n.busy, n.idle = o.p, true, false
-				n.p.moves++
-				o.p.At = o.p.End
-				o.address = ""
-				o.cut()
+		if busy < s.allowed {
+			if n.p = s.pick(n); n.p != nil {
+				n.busy, n.p.joined = true, time.Now()
 				s.mu.Unlock()
 				return true
 			}
 		}
-		n.idle = true
 		s.mu.Unlock()
-		// The last pieces are on their way. One may come back if its connection breaks.
 		sleep(ctx, 100*time.Millisecond)
 	}
+}
+
+func (s *swarm) pick(n *conn) *piece {
+	if len(s.todo) > 0 {
+		p := s.todo[0]
+		s.todo = s.todo[1:]
+		return p
+	}
+	var big *piece
+	for _, o := range s.live {
+		if o.busy && (big == nil || o.p.End-o.p.At > big.End-big.At) {
+			big = o.p
+		}
+	}
+	if big == nil {
+		return nil
+	}
+	if rest := big.End - big.At; rest >= min(2*smallPiece, s.c.Piece) {
+		p := &piece{At: big.End - rest/2, End: big.End}
+		big.End = p.At
+		return p
+	}
+	// The last pieces are on their way. If one takes long, another connection loads it too, and the
+	// first that has it wins.
+	for _, o := range s.live {
+		if !o.busy || o.p.At >= o.p.End || time.Since(o.p.joined) < 1500*time.Millisecond {
+			continue
+		}
+		many, speed := 0, 0.0
+		for _, x := range s.live {
+			if x.busy && x.p == o.p {
+				many++
+				if !x.first {
+					speed = max(speed, x.speed())
+				}
+			}
+		}
+		if many < racers && float64(o.p.End-o.p.At) > 2*speed {
+			return o.p
+		}
+	}
+	return nil
 }
 
 // work is one connection. It loads pieces until none is left or it gets nothing at all.
@@ -334,48 +374,64 @@ func (s *swarm) work(ctx context.Context) error {
 	s.mu.Unlock()
 	pause, tries := s.c.Pause, 0
 	for s.next(ctx, n) {
-		was, start := n.p.At, time.Now()
+		was, start := n.bytes, time.Now()
 		err := s.load(ctx, n)
 		s.mu.Lock()
-		if t := time.Since(start).Seconds(); err == nil && n.p.At-was >= smallPiece/2 && t > 0 {
-			n.rate = float64(n.p.At-was) / t
-			s.servers[n.host] = n.rate
+		n.busy = false
+		came, p := n.bytes-was, n.p
+		if err == nil && came >= smallPiece/2 {
+			n.rate = float64(came) / max(0.001, time.Since(n.since).Seconds()) // since the first data
+			s.servers[n.host] = float64(came) / max(0.001, time.Since(start).Seconds())
 		}
-		if n.busy = false; n.p.At < n.p.End {
-			s.todo = insert(s.todo, n.p)
+		alone := true // with this piece
+		for _, o := range s.live {
+			if o.busy && o.p == p {
+				if alone = false; p.At >= p.End {
+					o.cut() // it lost the race
+				}
+			}
+		}
+		if p.At < p.End && alone {
+			s.todo = insert(s.todo, p)
+		}
+		lost := err == errSlow && p.At >= p.End
+		if came > 0 {
+			s.fails = 0
+		} else if err != nil && err != errSlow {
+			s.fails++
 		}
 		if s.got == s.f.Size {
 			s.stop() // also for those that wait
 		}
-		came := n.p.At > was
-		others := time.Since(s.moved) < stall
 		if err == errWhole {
 			s.whole = true
+			s.stop()
+		}
+		// All of them get nothing but errors.
+		if s.fails >= pieceTries*min(len(s.live), gentle) && (s.got == s.from || time.Since(s.moved) > stall) {
+			s.dead = err
 			s.stop()
 		}
 		s.mu.Unlock()
 		if ctx.Err() != nil {
 			return nil
 		}
-		if came {
+		if came > 0 {
 			pause, tries = s.c.Pause, 0
 		}
 		if err == nil {
 			continue
 		}
 		n.address, n.rate = "", 0 // maybe another server is better
-		if err == errSlow && !others {
-			err = ErrFiles // nobody sends anything
+		if lost {
+			continue
 		}
 		if err == errSlow {
 			sleep(ctx, 250*time.Millisecond) // a free connection may take the piece
 			continue
 		}
 		if tries++; tries >= pieceTries {
-			if !others || s.alone(n) {
-				return err
-			}
-			// The rest goes on, so the servers work. They may allow this connection again later.
+			// The servers may allow this connection again later.
 			pause = max(pause, 5*time.Second)
 		}
 		if sleep(ctx, pause) != nil {
@@ -384,18 +440,6 @@ func (s *swarm) work(ctx context.Context) error {
 		pause = min(2*pause, stall)
 	}
 	return nil
-}
-
-// alone tells if no other connection is at work.
-func (s *swarm) alone(n *conn) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, o := range s.live {
-		if o != n && o.busy {
-			return false
-		}
-	}
-	return true
 }
 
 // load gets the rest of the piece that n has. The end can come closer while it runs.
@@ -578,11 +622,19 @@ func (s *swarm) note(second int) {
 func (s *swarm) look(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sum, busy, free := 0.0, 0, 0.0
+	recent := now.Sub(s.moved) < window*time.Second
+	if s.got > s.from {
+		s.allowed = s.conns
+	} else if s.ticks++; s.ticks%window == 0 {
+		s.allowed = min(s.allowed+1, s.conns) // one more now and then; it may get another server
+	}
+	if now.Sub(s.moved) >= hung {
+		s.dead = errHung
+		s.stop()
+		return
+	}
+	sum, busy := 0.0, 0
 	for _, n := range s.live {
-		if n.idle {
-			free = max(free, n.rate)
-		}
 		if !n.busy {
 			continue
 		}
@@ -606,22 +658,27 @@ func (s *swarm) look(now time.Time) {
 			continue
 		}
 		age, v := now.Sub(n.since), n.speed()
-		silent := now.Sub(n.fresh)
-		// A server that says nothing is given up sooner while others send.
-		dead := silent >= 3*n.patient || silent >= 3*window*time.Second && now.Sub(s.moved) < window*time.Second
-		if dead && n.host != "" {
-			s.servers[n.host] = 0
+		if n.first {
+			// Most servers that say nothing are looking for the file. Starting over would only make
+			// them begin again, so that is done when others are quicker, or after a long time.
+			if age >= 3*window*time.Second && recent && n.host != "" {
+				s.servers[n.host] = 0
+			}
+			if age >= patience || age >= 6*window*time.Second && recent {
+				worst = n
+			}
+			continue
 		}
-		// At the end everyone waits for the last pieces. One that is free can be quicker.
-		late := (len(n.seen) > 2 || n.first && age > window*time.Second) && free > 2*v && float64(n.p.End-n.p.At) > 3*v
-		if !dead && !late && age < n.patient {
+		silent := now.Sub(n.fresh)
+		dead := silent >= 4*window*time.Second || silent >= 2*window*time.Second && recent
+		if !dead && age < n.patient {
 			continue
 		}
 		others := 0.0
 		if busy > 1 {
 			others = (sum - v) / float64(busy-1)
 		}
-		if !dead && !late && (n.first || len(n.seen) <= window || v >= tooSlow && v >= others/4) {
+		if !dead && (len(n.seen) <= window || v >= tooSlow && v >= others/4) {
 			continue
 		}
 		if worst == nil || v < worst.speed() {

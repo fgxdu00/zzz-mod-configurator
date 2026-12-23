@@ -1,7 +1,10 @@
 // The page with all downloads, their speed and the room on the disks.
 import { api, el, icon, main } from "./ui.js";
-import { dropMenu, go, guard, render, state } from "./app.js";
-import { drop, openPage, rate, retry, showInstalled, size, watch } from "./browse.js";
+import { binButton, dropMenu, guard, load, onOff, removeMods, state } from "./app.js";
+import { again, drop, openPage, rate, reinstall, retry, showInstalled, size, watch } from "./browse.js";
+import { addMod } from "./add.js";
+import { isFavorite, setFavorite } from "./favorites.js";
+import { hasUpdate, isOwn, updateButton } from "./updates.js";
 import { openSettings } from "./settings.js";
 
 const speed = (n) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " MB/s";
@@ -19,12 +22,55 @@ const up = (id) => line[line.indexOf(id) - 1], down = (id) => line[line.indexOf(
 const names = { waiting: "Waiting", paused: "Paused", unpacking: "Unpacking", downloading: "Downloading", failed: "Failed" };
 const button = (shape, text, run) => el("button", { class: "tool", title: text, "aria-label": text, onclick: run }, icon(shape));
 
+// The installed mod of a finished download, or the one that a running download replaces.
+const modOf = (d) => { const key = d.state === "done" ? d.key : d.old; return key ? state.mods.find((m) => m.key === key) : null; };
+// A row is made again when one of these changes. The rest is written into it.
+const looks = (d) => { const m = modOf(d); return [d.state, Boolean(d.retry), d.picture, d.on, m?.id, m && hasUpdate(m), m && isFavorite(m)].join("|"); };
+// Makes the row again, also if nothing changed, and keeps the focus on the same button.
+async function redo(id, label) {
+  const find = () => document.querySelector(".load[data-id=\"" + id + "\"]");
+  if (find()) find().dataset.looks = "";
+  await tick();
+  if (label) [...find()?.querySelectorAll("button") || []].find((n) => n.ariaLabel === label)?.focus({ preventScroll: true });
+}
+
+// Enable or disable: the installed mod itself, or what happens after installing.
+function onSwitch(d, m) {
+  if (m) return onOff(m, () => redo(d.id, m.name + " enabled"));
+  const label = "Enable " + d.name + " after installing";
+  return el("button", { class: "switch", role: "switch", "aria-checked": String(d.on), "aria-label": label, title: d.on ? "Install it disabled" : "Enable it right after installing",
+    onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      await guard(() => api("downloads/want", { id: d.id, on: !d.on }))();
+      await redo(d.id, label);
+    } }, el("span", { class: "track" }), el("span", {}, d.on ? "Will be enabled" : "Will be disabled"));
+}
+
+function keys(d, more) {
+  const m = modOf(d), site = d.mod > 0;
+  const bin = (text) => el("button", { class: "bin", title: text, "aria-label": text + ": " + d.name, onclick: guard(async () => { await drop(d.id); tick(); }) }, icon("bin"));
+  if (d.state === "done") {
+    if (!m) return [site ? el("button", { onclick: guard(async () => { await retry(d.id); tick(); }) }, "Install again") : null, el("button", { onclick: guard(() => openSettings("backups")) }, "Backups"), more];
+    return [onSwitch(d, m), hasUpdate(m) ? updateButton(m) : isOwn(m) ? el("button", { title: "Replace it with a newer version from your own files", onclick: guard(() => addMod(m)) }, "Add newer version")
+      : el("button", { title: again, onclick: guard(async () => { await reinstall(m); tick(); }) }, "Reinstall"),
+    el("button", { onclick: guard(() => showInstalled(d.key)) }, "Show"), binButton(m.name, async () => { try { await removeMods([m]); } finally { await redo(d.id); } }), more];
+  }
+  return [onSwitch(d, m),
+    d.state === "paused" ? button("play", "Resume", act("resume", d.id)) : site && (d.state === "downloading" || d.state === "waiting") ? button("pause", "Pause", act("pause", d.id)) : null,
+    (d.state === "failed" || d.retry) && site ? el("button", { onclick: guard(async () => { await retry(d.id); tick(); }) }, "Try again") : null,
+    site && d.state !== "unpacking" ? button("refresh", "Start over: delete what is loaded and load it again", act("over", d.id)) : null,
+    bin(d.state === "failed" ? "Take off the list and delete what was loaded" : "Cancel and delete what was loaded"), more];
+}
+
 function row(d) {
+  const mod = modOf(d);
   const queued = d.mod > 0 && d.state !== "done" && d.state !== "failed" && d.state !== "unpacking";
   const more = dropMenu("", "", "\u22ef", [queued ? [["Download first", false, () => move(d.id, line[0])()], ["Move to the end", false, () => move(d.id, 0)()]] : [], [
     d.mod > 0 ? ["Open mod page", false, guard(() => openPage(d.mod))] : null,
     d.mod > 0 ? ["Open in the web browser", false, guard(() => api("web", { url: "https://gamebanana.com/mods/" + d.mod }))] : null,
-    d.state === "done" ? ["Open folder", false, guard(() => api("open", { mod: d.key }))] : null].filter(Boolean)].filter((g) => g.length));
+    mod ? ["Open folder", false, guard(() => api("open", { mod: mod.id }))] : null,
+    mod ? [isFavorite(mod) ? "Remove from favorites" : "Add to favorites", false, guard(async () => { await setFavorite(mod, !isFavorite(mod)); tick(); })] : null,
+    d.state === "done" ? ["Take off this list", false, guard(async () => { await drop(d.id); tick(); })] : null].filter(Boolean)].filter((g) => g.length));
   more.firstChild.setAttribute("aria-label", "More about " + d.name);
   const busy = d.state !== "done" && d.state !== "failed";
   const step = (shape, text, to) => el("button", { class: "quiet", "data-step": shape, title: text, "aria-label": text + ": " + d.name, onclick: guard(async () => {
@@ -49,24 +95,19 @@ function row(d) {
       const from = dragged, below = e.currentTarget.classList.contains("under"), rest = line.filter((x) => x !== from), to = below ? rest[rest.indexOf(d.id) + 1] || 0 : d.id;
       dragged = 0;
       if (from !== d.id) move(from, to)();
-    }, "data-id": d.id, "data-state": d.state, "data-r": d.retry ? "1" : "", "data-p": d.picture || "" }, order,
+    }, "data-id": d.id, "data-state": d.state, "data-looks": looks(d) }, order,
     el("div", { class: "shotbox" }, d.picture ? el("img", { src: d.picture, alt: "", class: d.adult && state.blur ? "blur" : null }) : null),
     el("div", { class: "about" }, el("h3", {}, d.name),
       busy ? el("progress", { max: 1, "aria-label": d.name }) : null,
       el("p", { class: d.state === "failed" ? "bad" : "dim", "data-t": "now" }),
       busy ? el("p", { class: "dim facts" }, el("span", {}, icon("download"), el("span", { "data-t": "got" })), el("span", {}, icon("disk"), el("span", { "data-t": "written" }))) : null),
-    el("div", { class: "keys" },
-      d.state === "paused" ? button("play", "Resume", act("resume", d.id)) : d.mod > 0 && (d.state === "downloading" || d.state === "waiting") ? button("pause", "Pause", act("pause", d.id)) : null,
-      (d.state === "failed" || d.retry) && d.mod > 0 ? el("button", { onclick: guard(async () => { await retry(d.id); tick(); }) }, "Try again") : null,
-      d.state === "done" ? el("button", { onclick: guard(() => showInstalled(d.key)) }, "Show") : null,
-      button("off", busy ? "Cancel" : "Take off the list", guard(async () => { await drop(d.id); tick(); })),
-      d.mod > 0 || d.state === "done" ? more : null));
+    el("div", { class: "keys" }, keys(d, d.mod > 0 || mod || d.state === "done" ? more : null)));
 }
 
 function write(n, d) {
   const put = (k, text) => { const t = n.querySelector("[data-t=" + k + "]"); if (t && t.textContent !== text) t.textContent = text; };
   const all = d.total || d.size, part = d.state === "unpacking" ? 0 : d.got / all, by = d.state === "downloading" ? rate(d) : 0, still = d.state === "downloading" && d.quiet >= 5;
-  put("now", d.state === "failed" ? d.error[0].toUpperCase() + d.error.slice(1) + "." : d.state === "done" ? (d.again ? "Reinstalled" : d.update ? "Updated" : d.mod < 0 ? "Added" : "Installed") + (d.on ? " and enabled" : " and disabled") + (d.size ? ", " + size(d.size) : "")
+  put("now", d.state === "failed" ? d.error[0].toUpperCase() + d.error.slice(1) + "." : d.state === "done" ? (d.again ? "Reinstalled" : d.update ? "Updated" : d.mod < 0 ? "Added" : "Installed") + (d.size ? ", " + size(d.size) : "") + (modOf(d) ? "" : ". It is not in the mods folder any more.")
     : [d.retry ? "GameBanana\u2019s server is not answering. Next try in " + left(d.retry).replace(" left", "") : still ? "Waiting for GameBanana\u2019s server" : names[d.state], all && d.state !== "unpacking" ? Math.floor(part * 100) + "%" : "", by ? speed(by) : "", by ? left((d.total - d.got) / by) : ""].filter(Boolean).join("  \u00b7  "));
   put("place", String(line.indexOf(d.id) + 1));
   for (const [k, off] of [["up", line[0] === d.id], ["down", line[line.length - 1] === d.id]]) { const b = n.querySelector("[data-step=" + k + "]"); if (b) b.disabled = off; }
@@ -87,7 +128,8 @@ function graph(kind, list) {
   return s;
 }
 
-let tick = () => {};
+let tick = async () => {};
+const looked = new Set();
 export async function renderDownloads() {
   const groups = { now: el("div"), done: el("div") }, tools = el("div", { class: "keys" }), empty = el("p", { class: "empty" }, "Nothing is downloading. Mods you install in Browse show up here and load one after the other.");
   const doneHead = el("div", { class: "line split finished" }, el("h3", {}, "Finished"), el("button", { class: "quiet", onclick: act("clear", 0) }, "Clear the list"));
@@ -103,7 +145,7 @@ export async function renderDownloads() {
     list.forEach((d, i) => {
       let n = have.get(String(d.id));
       have.delete(String(d.id));
-      if (!n || n.dataset.state !== d.state || n.dataset.r !== (d.retry ? "1" : "") || n.dataset.p !== (d.picture || "")) { const fresh = row(d); if (n) n.replaceWith(fresh); n = fresh; }
+      if (!n || n.dataset.looks !== looks(d)) { const fresh = row(d); if (n) n.replaceWith(fresh); n = fresh; }
       write(n, d);
       if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null);
     });
@@ -115,6 +157,9 @@ export async function renderDownloads() {
     if (!page.isConnected || dragged) return;
     const [ds, seconds] = await Promise.all([api("downloads"), api("traffic")]);
     if (!page.isConnected || dragged) return;
+    // A mod that was just installed may not be in the list of mods yet.
+    const lost = ds.filter((d) => d.state === "done" && !modOf(d) && !looked.has(d.id));
+    if (lost.length) { for (const d of lost) looked.add(d.id); await load(); if (!page.isConnected || dragged) return; }
     // The queue in its order. What is unpacked now and mods from the user's own files come before it, failed ones after it.
     const rank = (d) => d.state === "failed" ? 2 : d.state === "unpacking" || d.mod < 0 ? 0 : 1;
     const now = ds.filter((d) => d.state !== "done").sort((x, y) => rank(x) - rank(y)), done = ds.filter((d) => d.state === "done").reverse();

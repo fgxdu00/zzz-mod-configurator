@@ -321,3 +321,98 @@ func TestQueue(t *testing.T) {
 		t.Errorf("%+v", ds)
 	}
 }
+
+// The buttons of a row: enable or disable before it is installed, start over, install again.
+func TestRowButtons(t *testing.T) {
+	a, _, mods := shop(t)
+	r := InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "anna"}
+	d := &Download{}
+	rest := func() bool {
+		ds := a.Downloads()
+		return !slices.ContainsFunc(ds, func(d Download) bool { return d.State != "done" && d.State != "failed" })
+	}
+	a.queue.change(func() { d = a.queue.add(r) }) // paused
+	part := a.partFile(700)
+	os.MkdirAll(filepath.Dir(part), 0o755)
+	os.WriteFile(part, []byte("old rubbish"), 0o644)
+	if err := a.Want(d.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := a.Store.Queue(); len(list) != 1 || !list[0].On {
+		t.Errorf("not saved: %+v", list)
+	}
+	if err := a.StartOver(d.ID); err != nil {
+		t.Fatal(err)
+	}
+	ready(t, "the install", rest)
+	x := a.Downloads()[0]
+	if _, err := os.Stat(filepath.Join(mods, "anna", "Coat")); err != nil || x.State != "done" || !x.On {
+		t.Fatalf("%v %+v", err, x)
+	}
+	if a.Want(d.ID, false) == nil || a.StartOver(d.ID) == nil {
+		t.Error("a finished one cannot change")
+	}
+
+	// It is disabled while its update waits, which gives its folder another name.
+	a.queue.change(func() {
+		d = a.queue.add(InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "anna", Replace: "anna/Coat", Again: true})
+	})
+	if err := a.SetActive([]string{"anna/Coat"}, false); err != nil {
+		t.Fatal(err)
+	}
+	a.Resume(d.ID)
+	ready(t, "the reinstall", rest)
+	if x = a.Downloads()[1]; x.State != "done" || x.On || x.Old != "anna/coat" {
+		t.Fatalf("%+v", x)
+	}
+
+	if _, err := a.Remove("anna/DISABLED_Coat"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Retry(d.ID); err != nil {
+		t.Fatal(err)
+	}
+	ready(t, "the new install", rest)
+	if _, err := os.Stat(filepath.Join(mods, "anna", "DISABLED_Coat")); err != nil {
+		t.Error(err, a.Downloads())
+	}
+}
+
+// Starting over while it loads keeps the turn.
+func TestStartOver(t *testing.T) {
+	a, _, _ := shop(t)
+	var mu sync.Mutex
+	log := ""
+	ids := []int{}
+	for k := range 2 {
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		var d *Download
+		a.queue.change(func() {
+			d = a.queue.add(InstallRequest{Mod: k + 1, Files: []int{k + 1}, Name: "m", Category: "c"})
+			d.State, d.stop = "waiting", stop
+		})
+		ids = append(ids, d.ID)
+		go a.run(ctx, d, func(ctx context.Context, set func(func())) error {
+			fresh := false
+			set(func() { d.State, fresh, d.fresh = "downloading", d.fresh, false })
+			mu.Lock()
+			log += fmt.Sprint(k+1, fresh, " ")
+			mu.Unlock()
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := a.StartOver(ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	a.Drop(ids[0])
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if want := "1 false 1 true 2 false "; log != want {
+		t.Errorf("%q, not %q", log, want)
+	}
+}

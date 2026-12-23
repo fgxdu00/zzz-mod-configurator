@@ -176,6 +176,7 @@ func TestManyConnectionsCancel(t *testing.T) {
 
 // One of the servers is very slow and one says nothing at all. Connections move to the good one.
 func TestSlowServers(t *testing.T) {
+	t.Parallel()
 	data := make([]byte, 24<<20)
 	for i := range data {
 		data[i] = byte(i * i >> 7)
@@ -234,4 +235,38 @@ func (d *dripping) Write(b []byte) (int, error) {
 		}
 	}
 	return done, nil
+}
+
+// The server needs long before it sends anything, and every new request waits that long again.
+// Later one connection gets stuck with the last piece.
+func TestPatience(t *testing.T) {
+	t.Parallel()
+	data := bytes.Repeat([]byte("0123456789abcdef"), 1<<19)
+	var n, early atomic.Int32
+	var sent atomic.Bool
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		if !sent.Load() {
+			early.Add(1)
+			select {
+			case <-time.After(24 * time.Second):
+			case <-r.Context().Done():
+				return
+			}
+			sent.Store(true)
+		} else if n.Load()%5 == 0 {
+			<-r.Context().Done() // stuck
+			return
+		}
+		http.ServeContent(w, r, "a.zip", time.Time{}, bytes.NewReader(data))
+	})
+	start, path := time.Now(), filepath.Join(t.TempDir(), "1.part")
+	if err := c.Download(t.Context(), File{URL: c.Site + "/dl/1", Size: int64(len(data))}, path, 16, func(int64, int64) {}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	t.Log("took", time.Since(start), "requests", n.Load(), "before the first data", early.Load())
+	if !bytes.Equal(b, data) || time.Since(start) > 34*time.Second || early.Load() > 10 {
+		t.Error("the app did not wait, or the end took too long")
+	}
 }

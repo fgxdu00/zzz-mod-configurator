@@ -23,9 +23,11 @@ This is a fan project. It is not connected to HoYoverse, GameBanana or the maker
 - **Downloads**: a queue that loads one mod at a time with full speed. Drag the mods, use the arrows or **Download first** to
   change the order; a mod that has to step back keeps what it has. If GameBanana does not answer for one, the next one goes ahead.
   The page shows everything that is loading, waiting or finished, with progress, time left, speed over the last minute and room on
-  the disks. Pause, resume, cancel or try again; downloads that were not finished go on at the next start.
+  the disks. Downloads that were not finished go on at the next start.
+  Every mod there has its buttons: enable or disable (before it is installed, too), pause, start over and cancel while it loads;
+  reinstall or update, show, remove and favorite once it is installed; install again after you removed it.
 - **Fast download**: loads each file over several connections. GameBanana's servers differ a lot in speed, so every connection
-  asks for a server of its own, and slow ones are replaced. The Browse tab of the settings has the switch and the number (1 to 16).
+  asks for a server of its own, and slow ones are replaced. A server that is still looking for the file gets the time it needs. The Browse tab of the settings has the switch and the number (1 to 16).
   If GameBanana does not answer, the app waits and tries again by itself for up to about 25 minutes, and what is loaded stays.
 - **Mod updates**: at every start the app looks at the GameBanana page of each installed mod and marks the ones with a
   newer version. **Check for updates** on the Mods page does it again. It only looks; press **Update** to install one.

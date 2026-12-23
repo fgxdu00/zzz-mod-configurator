@@ -28,10 +28,13 @@ type App struct {
 	lib   *library.Library
 	queue queue
 	setup setup
+	game  game
+	meter meter
 }
 
 func New(s *store.Store) *App {
-	return &App{Store: s, XXMI: xxmi.At(home(s.Dir)), GB: gamebanana.New(), queue: queue{slots: make(chan struct{}, 2)}}
+	return &App{Store: s, XXMI: xxmi.At(home(s.Dir)), GB: gamebanana.New(), queue: queue{slots: make(chan struct{}, 2)},
+		game: game{look: xxmi.Game, press: xxmi.Press}}
 }
 
 // home is where XXMI and the mods go: next to the app's data folder.
@@ -164,7 +167,7 @@ func (a *App) Version() (string, error) {
 // close, and no change can start any more.
 func (a *App) Stop(f func() error) error {
 	for _, d := range a.Downloads() {
-		if d.State != "failed" && d.State != "done" {
+		if d.State != "failed" && d.State != "done" && d.State != "paused" {
 			return errors.New("a mod is being installed. Try again when it is ready")
 		}
 	}
@@ -208,7 +211,9 @@ func (a *App) SetActive(ids []string, on bool) error {
 		}
 		if err := a.rename(m, on); err != nil {
 			errs = append(errs, err)
+			continue
 		}
+		a.changed()
 	}
 	return errors.Join(append(errs, a.scan())...)
 }
@@ -234,6 +239,9 @@ func (a *App) SetPart(id, part string, on bool) error {
 	}
 	if err := switchPart(m.Dir(), p.Path, on); err != nil {
 		return fmt.Errorf("%s: %w", p.Name, err)
+	}
+	if m.Active {
+		a.changed()
 	}
 	if err := a.scan(); err != nil {
 		return err
@@ -531,6 +539,9 @@ func (a *App) write(title string, files []*FilePlan) error {
 		}
 		e.Undone = true
 		return errors.Join(fmt.Errorf("%s could not be saved, so everything was put back: %w", f.File, err), a.Store.SaveEntry(e))
+	}
+	if len(files) > 0 {
+		a.changed()
 	}
 	return nil
 }

@@ -22,6 +22,8 @@ type Settings struct {
 	Reverse  bool   `json:"reverse,omitempty"`
 
 	SkipLauncher bool `json:"skipLauncher,omitempty"` // start the game without the window of XXMI
+	NoCache      bool `json:"noCache,omitempty"`      // the mod loader does not keep the shaders it made
+	NoReload     bool `json:"noReload,omitempty"`     // changes are not loaded by themselves in a running game
 
 	BrowseSort string `json:"browseSort,omitempty"`
 	HideAdult  bool   `json:"hideAdult,omitempty"`

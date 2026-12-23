@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,7 +39,7 @@ type Download struct {
 	Mod      int      `json:"mod"`
 	Name     string   `json:"name"`
 	Category string   `json:"category"`
-	State    string   `json:"state"` // waiting, downloading, unpacking, done, failed
+	State    string   `json:"state"` // waiting, downloading, paused, unpacking, done, failed
 	Got      int64    `json:"got"`
 	Total    int64    `json:"total"`
 	Error    string   `json:"error,omitempty"`
@@ -48,9 +49,15 @@ type Download struct {
 	Again    bool     `json:"again"`
 	Entry    string   `json:"entry,omitempty"` // in the history
 	LeftOut  []string `json:"leftOut,omitempty"`
+	Picture  string   `json:"picture,omitempty"`
+	Adult    bool     `json:"adult"`
+	Size     int64    `json:"size"`    // of all its files
+	Written  int64    `json:"written"` // to the disk, unpacked files included
+	Told     bool     `json:"told"`    // the user knows that it is done
 
-	want InstallRequest
-	stop context.CancelFunc
+	want   InstallRequest
+	stop   context.CancelFunc
+	paused bool // the user wants it to pause
 }
 
 type queue struct {
@@ -58,6 +65,9 @@ type queue struct {
 	next  int
 	list  []*Download
 	slots chan struct{}
+
+	closing bool           // the app is about to end, and the downloads go on next time
+	active  sync.WaitGroup // installs from GameBanana that are not at rest
 
 	adding map[string]*incoming
 }
@@ -109,13 +119,141 @@ func (a *App) Install(r InstallRequest) (*Download, error) {
 		}
 	}
 	q.list = slices.DeleteFunc(q.list, same) // a new try replaces the failed one
-	q.next++
-	ctx, stop := context.WithCancel(context.Background())
-	d := &Download{ID: q.next, Mod: r.Mod, Name: r.Name, Category: r.Category, State: "waiting", On: r.On, Update: r.Replace != "", Again: r.Again && r.Replace != "", want: r, stop: stop}
-	q.list = append(q.list, d)
-	go a.run(ctx, d, func(set func(func())) error { return a.install(ctx, d, set) })
+	d := q.add(r)
+	a.start(d)
 	out := *d
-	return &out, nil
+	return &out, a.saveQueue()
+}
+
+func (q *queue) add(r InstallRequest) *Download {
+	q.next++
+	d := &Download{ID: q.next, Mod: r.Mod, Name: r.Name, Category: r.Category, State: "paused", On: r.On, Update: r.Replace != "", Again: r.Again && r.Replace != "", want: r, stop: func() {}}
+	q.list = append(q.list, d)
+	return d
+}
+
+// start lets a download run. The caller holds the lock of the queue.
+func (a *App) start(d *Download) {
+	ctx, stop := context.WithCancel(context.Background())
+	d.State, d.Error, d.paused, d.stop = "waiting", "", false, stop
+	a.queue.active.Add(1)
+	go func() {
+		defer a.queue.active.Done()
+		defer stop()
+		a.show(ctx, d)
+		a.run(ctx, d, func(set func(func())) error { return a.install(ctx, d, set) })
+		a.queue.change(func() { a.saveQueue() })
+	}()
+}
+
+// show gets the picture early, for a download that waits.
+func (a *App) show(ctx context.Context, d *Download) {
+	if mod, err := a.GB.Mod(ctx, d.want.Mod, false); err == nil {
+		a.queue.change(func() { d.look(mod) })
+	}
+}
+
+func (d *Download) look(mod *gamebanana.Mod) {
+	d.Adult = mod.Adult
+	if len(mod.Pictures) > 0 {
+		d.Picture = cmp.Or(mod.Pictures[0].Small, mod.Pictures[0].Large)
+	}
+}
+
+// saveQueue writes down what is not done yet. The caller holds the lock of the queue.
+func (a *App) saveQueue() error {
+	if a.queue.closing {
+		return nil
+	}
+	list := []store.Queued{}
+	for _, d := range a.queue.list {
+		if w := d.want; d.Mod > 0 && d.State != "done" && d.State != "failed" {
+			list = append(list, store.Queued{Mod: w.Mod, Files: w.Files, Name: w.Name, Category: w.Category, On: w.On, Replace: w.Replace, Again: w.Again, Paused: d.paused || d.State == "paused"})
+		}
+	}
+	return a.Store.SaveQueue(list)
+}
+
+// GoOn takes up the downloads that were not done when the app was closed.
+func (a *App) GoOn() error {
+	list, err := a.Store.Queue()
+	if err != nil {
+		return err
+	}
+	a.queue.change(func() {
+		for _, w := range list {
+			d := a.queue.add(InstallRequest{Mod: w.Mod, Files: w.Files, Name: w.Name, Category: w.Category, On: w.On, Replace: w.Replace, Again: w.Again})
+			if !w.Paused {
+				a.start(d)
+			}
+		}
+	})
+	return nil
+}
+
+// Close stops the downloads so that they can go on at the next start.
+func (a *App) Close() {
+	a.queue.change(func() {
+		a.saveQueue()
+		a.queue.closing = true
+		for _, d := range a.queue.list {
+			d.stop()
+		}
+	})
+	done := make(chan struct{})
+	go func() { a.queue.active.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+	}
+}
+
+// Pause stops a download and keeps what is there. With an ID of 0 it does so with all.
+func (a *App) Pause(id int) error {
+	var err error
+	a.queue.change(func() {
+		for _, d := range a.queue.list {
+			if d.ID != id && id != 0 || d.Mod < 0 || d.State != "waiting" && d.State != "downloading" {
+				continue
+			}
+			d.paused = true
+			d.stop()
+		}
+		err = a.saveQueue()
+	})
+	return err
+}
+
+// Resume lets paused downloads go on.
+func (a *App) Resume(id int) error {
+	var err error
+	a.queue.change(func() {
+		for _, d := range a.queue.list {
+			if (d.ID == id || id == 0) && d.State == "paused" {
+				a.start(d)
+			}
+		}
+		err = a.saveQueue()
+	})
+	return err
+}
+
+// Tell notes that the user saw that an install is done.
+func (a *App) Tell(id int) {
+	a.queue.change(func() {
+		for _, d := range a.queue.list {
+			if d.ID == id {
+				d.Told = true
+			}
+		}
+	})
+}
+
+// ClearDone takes everything that is done or failed off the list.
+func (a *App) ClearDone() {
+	a.queue.change(func() {
+		a.queue.list = slices.DeleteFunc(a.queue.list, func(d *Download) bool { return d.State == "done" || d.State == "failed" })
+	})
 }
 
 // Drop cancels a running install, or takes a finished one off the list.
@@ -124,9 +262,16 @@ func (a *App) Drop(id int) {
 		a.queue.list = slices.DeleteFunc(a.queue.list, func(d *Download) bool {
 			if d.ID == id {
 				d.stop()
+				if d.State == "paused" {
+					for _, f := range d.want.Files {
+						os.Remove(a.partFile(f))
+					}
+				}
+				d.paused = false
 			}
 			return d.ID == id
 		})
+		a.saveQueue()
 	})
 }
 
@@ -145,18 +290,33 @@ func (a *App) Retry(id int) (*Download, error) {
 	return a.Install(*r)
 }
 
+// partFile is where a file is until it is unpacked.
+func (a *App) partFile(id int) string {
+	return filepath.Join(a.Store.Dir, "downloads", strconv.Itoa(id)+".part")
+}
+
 // run waits for its turn and then does the work.
 func (a *App) run(ctx context.Context, d *Download, work func(set func(func())) error) {
-	defer d.stop()
+	a.meter.start()
 	set := func(f func()) { a.queue.change(f) }
+	rest := func() {
+		if d.paused || a.queue.closing {
+			d.State = "paused"
+		}
+	}
 	select {
 	case a.queue.slots <- struct{}{}:
 		defer func() { <-a.queue.slots }()
 	case <-ctx.Done():
+		set(rest)
 		return
 	}
 	err := work(set)
 	set(func() {
+		if err != nil && ctx.Err() != nil && (d.paused || a.queue.closing) {
+			rest()
+			return
+		}
 		if d.State = "done"; err != nil {
 			d.State, d.Error = "failed", err.Error()
 		}
@@ -180,6 +340,7 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 		}
 		files, total = append(files, mod.Files[i]), total+mod.Files[i].Size
 	}
+	set(func() { d.look(mod); d.Size = total })
 	opts, err := a.Store.Settings()
 	if err != nil {
 		return err
@@ -191,26 +352,45 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 	archives, before := []unpack.Archive{}, int64(0)
 	for _, f := range files {
 		// The part of a broken download stays for the next try.
-		p := filepath.Join(work, strconv.Itoa(f.ID)+".part")
+		p := a.partFile(f.ID)
+		last := int64(0)
+		if i, err := os.Stat(p); err == nil {
+			last = i.Size()
+		}
 		archives = append(archives, unpack.Archive{Path: p, Name: strings.TrimSuffix(f.Name, filepath.Ext(f.Name))})
 		err := a.GB.Download(ctx, f, p, opts.DownloadConnections(), func(got, all int64) {
-			set(func() { d.Got, d.Total = before+got, max(total, before+all) })
+			set(func() {
+				if n := got - last; n > 0 {
+					a.meter.net.Add(n)
+					a.meter.disk.Add(n)
+				}
+				last = got
+				d.Got, d.Total, d.Written = before+got, max(total, before+all), before+got
+			})
 		})
 		if err != nil {
-			if ctx.Err() != nil {
+			keep := false
+			set(func() { keep = d.paused || a.queue.closing })
+			if ctx.Err() != nil && !keep {
 				remove(archives)
 			}
 			return err
 		}
 		before += f.Size
 	}
-	set(func() { d.State, d.Got, d.Total = "unpacking", 0, 0 })
+	loaded := int64(0)
+	set(func() { d.State, d.Got, d.Total, loaded = "unpacking", 0, 0, d.Written })
 	tmp, err := os.MkdirTemp(work, "unpack-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	res, err := unpack.Mod(ctx, archives, tmp, func(n int64) { set(func() { d.Got = n }) })
+	res, err := unpack.Mod(ctx, archives, tmp, func(n int64) {
+		set(func() {
+			a.meter.disk.Add(max(0, n-d.Got))
+			d.Got, d.Written = n, loaded+n
+		})
+	})
 	remove(archives) // unpacked, or of no use
 	if err != nil {
 		return err
@@ -300,6 +480,9 @@ func (a *App) place(ctx context.Context, d *Download, tmp string, finish func(ol
 		return err
 	}
 	set(func() { d.Key, d.Name, d.Category, d.On, d.Entry = library.ModKey(swap.In), name, category, on, e.ID })
+	if on {
+		a.changed()
+	}
 	return a.scan()
 }
 
@@ -370,6 +553,9 @@ func (a *App) Remove(id string) (*store.Entry, error) {
 	if err := a.swap(e, ""); err != nil {
 		return nil, err
 	}
+	if m.Active {
+		a.changed()
+	}
 	return e, a.scan()
 }
 
@@ -399,6 +585,7 @@ func (a *App) undoSwap(e *store.Entry) error {
 	if err := a.swap(back, from); err != nil {
 		return err
 	}
+	a.changed()
 	e.Undone = true
 	return errors.Join(a.Store.SaveEntry(e), a.scan())
 }

@@ -47,19 +47,22 @@ func setTimes(path string, i os.FileInfo) error {
 	return windows.SetFileTime(f, &c, nil, &w)
 }
 
-func running(exe string) bool {
+func running(exe string) bool { return process(exe) != 0 }
+
+// process finds a running program by its file name. Zero means that it is not running.
+func process(exe string) uint32 {
 	s, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return false
+		return 0
 	}
 	defer windows.CloseHandle(s)
 	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
 	for err = windows.Process32First(s, &e); err == nil; err = windows.Process32Next(s, &e) {
 		if strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), exe) {
-			return true
+			return e.ProcessID
 		}
 	}
-	return false
+	return 0
 }
 
 // start asks Windows to open the launcher. It needs administrator rights, like the game.

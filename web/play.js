@@ -6,6 +6,14 @@ import { $, api, dialog, el } from "./ui.js";
 const flairx = "Paste the path of the other mod manager or of its Mods folder";
 let loader = null, open = false;
 
+// What the user has to do so that the game loads a change. Nothing, if the game is closed or loads it by itself.
+export function inGame() {
+  if (!loader?.own) return " Press F10 in game.";
+  if (!loader.playing.running) return "";
+  if (!loader.reload || !loader.listens || loader.playing.minimized) return " Press F10 in game.";
+  return " The game is loading it.";
+}
+
 // Keeps the buttons in the left pane up to date.
 export async function refreshLoader() {
   loader = await api("xxmi");
@@ -14,6 +22,7 @@ export async function refreshLoader() {
   play.classList.toggle("ready", loader.installed && !busy);
   play.hidden = false;
   $("#loader").hidden = !loader.update || busy;
+  $("#game").hidden = !loader.listens;
   return loader;
 }
 
@@ -24,6 +33,8 @@ export function startPlay() {
     if (loader.installed) return play(); else return setUp();
   }));
   $("#loader").addEventListener("click", guard(update));
+  $("#again").addEventListener("click", guard(async () => { await api("game", { reload: true }); toast("The game is loading the mods again."); }));
+  $("#hide").addEventListener("click", guard(async () => { await api("game", { reload: false }); toast("Character mods are switched in the game. Press it again to switch them back."); }));
 }
 
 async function play() {
@@ -140,6 +151,11 @@ export async function loaderSettings() {
       onchange: guard(async (e) => { await api("xxmi/skip", { on: e.target.checked }); await refreshLoader(); }),
     }), "Skip XXMI launcher"),
     el("p", { class: "dim" }, "On: Play starts the game right away. If XXMI found an update the last time, it asks about it first. Off: the XXMI window opens, updates itself and starts the game when you press Start."),
+    el("label", { class: "check" }, el("input", { type: "checkbox", checked: l.reload, onchange: guard(async (e) => { await api("xxmi/tune", { reload: e.target.checked }); await refreshLoader(); }) }), "Load changes in the running game by itself"),
+    el("p", { class: "dim" }, "When you change mods here while the game is running, the app presses F10 for you. The game must not be minimized."
+      + (l.playing.running && l.own && !l.listens ? " This works after the next start of the game." : "")),
+    el("label", { class: "check" }, el("input", { type: "checkbox", checked: l.cache, onchange: guard(async (e) => { await api("xxmi/tune", { cache: e.target.checked }); await refreshLoader(); }) }), "Keep a shader cache"),
+    el("p", { class: "dim" }, "Sets cache_shaders in d3dx.ini, so mods stutter less while they load. It counts from the next start of the game."),
     el("div", { class: "dim" }, part("XXMI Launcher", l.versions.launcher, l.latest.launcher), part("XXMI library", l.versions.library, l.latest.library), part("ZZMI", l.versions.zzmi, l.latest.zzmi),
       l.game ? el("div", {}, "Game: " + l.game) : null),
     el("div", { class: "line wrap" },

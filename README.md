@@ -20,6 +20,8 @@ This is a fan project. It is not connected to HoYoverse, GameBanana or the maker
 - **Browse** GameBanana: search, categories, sorting, pictures, description and comments. Install a mod or
   one of its files with a click (zip, 7z, rar and tar) or put several files together into one mod, see which mods you have and which have an update.
   Filter by kind (skins, UI, other), character, adult mods, and mods you do not have yet.
+- **Downloads**: everything that is loading, waiting or finished, with progress, time left, speed over the last minute and room on
+  the disks. Pause, resume, cancel or try again; downloads that were not finished go on at the next start.
 - **Fast download**: loads each file over several connections, because GameBanana sends little per second over one. The Browse tab
   of the settings has the switch and the number (1 to 8). If a server does not allow it, the app goes on with one connection.
 - **Mod updates**: at every start the app looks at the GameBanana page of each installed mod and marks the ones with a
@@ -34,6 +36,8 @@ This is a fan project. It is not connected to HoYoverse, GameBanana or the maker
   the ones you want. The old one is replaced, and Settings, Backups can bring it back.
 - **Remove** a mod, on its card, its page, in the right-click menu or in Browse. It leaves the mods folder; Settings, Backups can bring it back.
 - **Look closer** at a mod's pictures: zoom with the wheel, drag, fit, actual size, rotate, next and previous.
+- **Presets**: named choices of mods. Using one enables its mods and disables all others, with Undo. Switch on the Presets page or
+  at the top of the Mods page.
 - **Enable or disable** mods, with a switch on every mod, also in Browse.
 - **Bake**: locks the look you picked and switches the mod's hotkeys off. Works on many mods at once.
 - **Unbake**: brings the hotkeys back and keeps your look. Also works on files baked by ZZ Bind Manager.
@@ -42,7 +46,7 @@ This is a fan project. It is not connected to HoYoverse, GameBanana or the maker
   installed mods with one click, and Undo or the Backups tab of the settings brings the text back.
 - **Conflicts**: hotkeys shared by several mods, by the mod loader or by the game; two mods that change
   the same part; baked mods the game still overrides; missing files; bakes lost in a mod update.
-- **Presets**: saves a look under a name.
+- **Saved looks**: keeps a look of a mod under a name.
 - **History**: the mods you viewed and installed in Browse, by day, with search. Works like the history of a web browser.
 - **Favorites**: click the star on a mod, in Browse or in your own list, to keep it for later. The Favorites tab shows all of
   them, only the installed ones, or only those you have not installed yet.
@@ -53,7 +57,8 @@ Sort by character, name, enabled, baked, date added or date changed. Press **Sel
 The app follows the mods folder by itself: mods you add, remove or switch in the mod manager show up
 within a few seconds, with their pictures.
 
-You see every changed line before it is saved. After saving, press F10 in game.
+You see every changed line before it is saved. If the game runs with the app's own XXMI, it loads changes by itself.
+With another manager, press F10 in game.
 
 ## XXMI and the game
 
@@ -65,6 +70,14 @@ XXMI's settings. The other manager's folder is only read.
 **Play** opens the launcher, or starts the game right away with **Skip XXMI launcher** in Settings. The launcher updates
 XXMI and ZZMI, as it always does. That covers the loader. A mod whose model changed in a game update needs a new
 version from its author; the Mods page shows which mods have one.
+
+Two things are set in `d3dx.ini`, and both have a switch in Settings, Game:
+
+- `cache_shaders = 1` keeps a shader cache.
+- When you change mods while the game is running, the app presses F10 for you. For that it sets `additional_foreground_window`, so
+  the mod loader also listens while the app's window is in front. The game stays where it is, but must not be minimized. A game
+  that was started before this was set has to be started once more. The buttons under **Play** press F10 (load the mods again) and
+  F6 (show or hide all character mods).
 
 ## Update
 
@@ -81,7 +94,8 @@ Put the new `ZZZ Mod Configurator.exe` into `data\update`, also while the app is
   disabled unless you tick the box. Programs and scripts in an archive are left out.
 - Updating takes the old folder out as a whole and keeps it in `data\kept`. Undoing an install does the same with the
   new one. Removing a mod does it too. It stays there until you delete it, or choose in Settings, Backups how long to keep it.
-- Next to the app, in `data`: settings, presets, browsing history, and backups from before each save.
+- In the app's own XXMI: the two options in `d3dx.ini` named above.
+- Next to the app, in `data`: settings, presets, saved looks, the list of downloads, browsing history, and backups from before each save.
   Keep this folder.
 
 The mod manager's own files are only read.

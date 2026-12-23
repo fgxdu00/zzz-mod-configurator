@@ -1,0 +1,217 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/fgxdu00/zzz-mod-configurator/internal/xxmi"
+)
+
+func ready(t *testing.T, what string, f func() bool) {
+	t.Helper()
+	for range 500 {
+		if f() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("this does not happen: " + what)
+}
+
+func TestSets(t *testing.T) {
+	a, _, mods := shop(t)
+	for _, d := range []string{"anna/Red", "anna/DISABLED_Blue", "bella/Hat"} {
+		os.MkdirAll(filepath.Join(mods, d), 0o755)
+		os.WriteFile(filepath.Join(mods, d, "m.ini"), []byte(jacket), 0o644)
+	}
+	home, err := a.SaveSet("", " Home ", []string{"anna/blue", "anna/DISABLED_Blue", "nobody/none"})
+	if err != nil || home.Name != "Home" || len(home.Mods) != 1 || home.Mods[0].Name != "Blue" {
+		t.Fatal(home, err)
+	}
+	if _, err := a.SaveSet("", "home", nil); err == nil {
+		t.Error("two presets with one name")
+	}
+	u, err := a.UseSet(home.ID)
+	if err != nil || u.On != 1 || u.Off != 2 || len(u.Missing) != 0 || !slices.Equal(u.Before, []string{"anna/red", "bella/hat"}) {
+		t.Fatal(u, err)
+	}
+	if gone(mods, "anna/Blue") || gone(mods, "anna/DISABLED_Red") || gone(mods, "bella/DISABLED_Hat") {
+		t.Error("the wrong mods are on")
+	}
+	if _, err := a.UseMods(u.Before); err != nil || gone(mods, "anna/DISABLED_Blue") || gone(mods, "anna/Red") || gone(mods, "bella/Hat") {
+		t.Error("undo", err)
+	}
+	// A mod that is gone stays in the preset, and is reported.
+	os.RemoveAll(filepath.Join(mods, "anna", "DISABLED_Blue"))
+	if home, err = a.SaveSet(home.ID, "Home", []string{"anna/blue", "bella/hat"}); err != nil || len(home.Mods) != 2 {
+		t.Fatal(home, err)
+	}
+	if u, err = a.UseSet(home.ID); err != nil || !slices.Equal(u.Missing, []string{"Blue"}) || u.Off != 1 || u.On != 0 {
+		t.Error(u, err)
+	}
+	if err := a.DeleteSet(home.ID); err != nil {
+		t.Error(err)
+	}
+	if _, err := a.UseSet(home.ID); err == nil {
+		t.Error("a deleted preset was used")
+	}
+}
+
+func TestReload(t *testing.T) {
+	a, _, _ := shop(t)
+	mods := a.XXMI.Mods()
+	os.MkdirAll(filepath.Join(mods, "anna", "Red"), 0o755)
+	os.WriteFile(filepath.Join(mods, "anna", "Red", "m.ini"), []byte(jacket), 0o644)
+	if err := a.SetFolder(mods); err != nil {
+		t.Fatal(err)
+	}
+	var pressed, tries atomic.Int32
+	var state atomic.Value
+	state.Store(xxmi.GameState{Running: true, Minimized: true})
+	a.game.look = func() xxmi.GameState { return state.Load().(xxmi.GameState) }
+	a.game.press = func(f int) error {
+		if tries.Add(1) == 1 {
+			return xxmi.ErrNotInFront // the user looks at another window at first
+		}
+		pressed.Add(1)
+		return nil
+	}
+	flip := func() {
+		t.Helper()
+		for _, on := range []bool{false, true} { // two changes, one reload
+			if err := a.SetActive([]string{"anna/red"}, on); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	flip()
+	time.Sleep(settle + retry + 100*time.Millisecond)
+	if tries.Load() != 0 {
+		t.Fatal("a key was sent to a minimized game")
+	}
+	if a.PressInGame(true) == nil {
+		t.Error("no word about the minimized game")
+	}
+	state.Store(xxmi.GameState{Running: true})
+	ready(t, "one reload", func() bool { return pressed.Load() == 1 })
+	time.Sleep(settle + retry)
+	if pressed.Load() != 1 || tries.Load() != 2 {
+		t.Error("pressed", pressed.Load(), "tries", tries.Load())
+	}
+	off := false
+	if err := a.Tuning(nil, &off); err != nil {
+		t.Fatal(err)
+	}
+	flip()
+	time.Sleep(settle + retry)
+	if pressed.Load() != 1 {
+		t.Error("reloaded although it is switched off")
+	}
+	if err := a.PressInGame(false); err != nil || pressed.Load() != 2 {
+		t.Error("the button does not work", err)
+	}
+}
+
+func TestPause(t *testing.T) {
+	a, s, mods := shop(t)
+	s.slow.Store(true)
+	r := InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "Anna", On: true}
+	d, err := a.Install(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := func() Download {
+		for _, x := range a.Downloads() {
+			if x.ID == d.ID {
+				return x
+			}
+		}
+		return Download{}
+	}
+	part := a.partFile(700)
+	ready(t, "the first bytes", func() bool { return now().Got == 10 })
+	if now().Picture == "" || now().Size != int64(len(s.archive)) {
+		t.Errorf("%+v", now())
+	}
+	if err := a.Pause(d.ID); err != nil {
+		t.Fatal(err)
+	}
+	ready(t, "pause", func() bool { return now().State == "paused" })
+	if b, _ := os.ReadFile(part); len(b) != 10 {
+		t.Error("the part is", len(b))
+	}
+	if err := a.Stop(func() error { return os.ErrInvalid }); err != os.ErrInvalid {
+		t.Error("a paused download keeps the app from updating:", err)
+	}
+
+	// The app is closed and opened again. The paused one waits, one that ran goes on.
+	a.Close()
+	again := New(a.Store)
+	again.GB.Site, again.GB.Pause = a.GB.Site, time.Millisecond
+	if err := again.GoOn(); err != nil || len(again.Downloads()) != 1 || again.Downloads()[0].State != "paused" {
+		t.Fatal(again.Downloads(), err)
+	}
+	a, d = again, &again.Downloads()[0]
+	a.Resume(d.ID)
+	ready(t, "it runs again", func() bool { return now().State == "downloading" && now().Got >= 10 })
+	a.Close()
+	if now().State != "paused" || gone(part) {
+		t.Fatalf("%+v", now())
+	}
+	s.slow.Store(false)
+	before := s.resumed.Load()
+	again = New(a.Store)
+	again.GB.Site, again.GB.Pause = a.GB.Site, time.Millisecond
+	a = again
+	if err := a.GoOn(); err != nil {
+		t.Fatal(err)
+	}
+	ready(t, "the end", func() bool { ds := a.Downloads(); return len(ds) == 1 && ds[0].State == "done" })
+	if s.resumed.Load() == before {
+		t.Error("it started from the beginning")
+	}
+	if x := a.Downloads()[0]; x.Written <= x.Size || gone(mods, "anna", "Coat", "coat.ini") {
+		t.Errorf("%+v", x)
+	}
+	ready(t, "an empty queue", func() bool { q, err := a.Store.Queue(); return err == nil && len(q) == 0 })
+
+	// Cancelling a paused one leaves nothing behind.
+	s.slow.Store(true)
+	if d, err = a.Install(r); err != nil {
+		t.Fatal(err)
+	}
+	ready(t, "the first bytes", func() bool { return now().Got == 10 })
+	a.Pause(0)
+	ready(t, "pause", func() bool { return now().State == "paused" })
+	a.Drop(d.ID)
+	if !gone(part) || len(a.Downloads()) != 0 {
+		t.Error("something is left", a.Downloads())
+	}
+}
+
+func TestTune(t *testing.T) {
+	a, _, _ := shop(t)
+	p := filepath.Join(a.XXMI.Dir, "ZZMI", "d3dx.ini")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	const old = "; cache_shaders = 5\r\n[System]\r\ncheck_foreground_window = 1\r\n\r\n[Rendering]\r\n; text\r\ncache_shaders = 0\r\n\r\n[Other]\r\ncache_shaders=0\r\n"
+	os.WriteFile(p, []byte(old), 0o644)
+	want := strings.Replace(strings.Replace(old, "[System]\r\n", "[System]\r\nadditional_foreground_window = "+xxmi.KeyTitle+"\r\n", 1), "\r\ncache_shaders = 0", "\r\ncache_shaders = 1", 1)
+	if changed, err := a.XXMI.Tune(true); err != nil || !changed || read(t, p) != want {
+		t.Fatalf("%v %v %q", changed, err, read(t, p))
+	}
+	if changed, err := a.XXMI.Tune(true); err != nil || changed {
+		t.Error("written twice", err)
+	}
+	if deaf, err := a.XXMI.Tune(false); err != nil || deaf || read(t, p) != strings.Replace(want, "cache_shaders = 1", "cache_shaders = 0", 1) {
+		t.Errorf("%v %q", err, read(t, p))
+	}
+	os.WriteFile(p, []byte("[Loader]"), 0o644)
+	if _, err := a.XXMI.Tune(true); err != nil || read(t, p) != "[Loader]\n[Rendering]\ncache_shaders = 1\n[System]\nadditional_foreground_window = "+xxmi.KeyTitle+"\n" {
+		t.Errorf("%v %q", err, read(t, p))
+	}
+}

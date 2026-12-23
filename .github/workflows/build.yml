@@ -7,7 +7,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -145,6 +145,12 @@ jobs:
           foreach ($m in "Anna\DISABLED_Coat", "Bella\Hat") { if (-not (Test-Path "$own\ZZMI\Mods\$m\mod.ini") -or -not (Test-Path "$old\ZZMI\Mods\$m\mod.ini")) { throw "$m is missing" } }
           if ((Get-Item "$own\ZZMI\Mods\Bella\Hat").CreationTimeUtc -ne [datetime]"2025-03-01") { throw "the date of a mod is lost" }
           Send "xxmi/skip" @{ on = $true }
+          # The mod loader writes a log, so the test can see when it loads the mods again.
+          $conf = "$own\XXMI Launcher Config.json"; $c = Get-Content $conf -Raw | ConvertFrom-Json
+          $c.Importers.ZZMI | Add-Member -Force Migoto @{ log_level = "INFO" }
+          $c | ConvertTo-Json -Depth 20 | Set-Content $conf
+          $ini = "$own\ZZMI\d3dx.ini"
+          (Get-Content $ini -Raw) -replace "(?m)^unbuffered *=.*?(\r?)$", 'unbuffered = 1$1' | Set-Content $ini -NoNewline
           Send "play" @{ update = $false }
           for ($i = 0; $i -lt 60 -and -not (Test-Path "$game\d3d11.txt"); $i++) { Start-Sleep 1 }
           Start-Sleep 3
@@ -154,6 +160,50 @@ jobs:
           Write-Host "::notice::the game loaded $dll with XXMI $($l.versions.launcher), $($l.versions.library), $($l.versions.zzmi)"
           if ($dll -ne "$own\ZZMI\d3d11.dll") { throw "the game did not load XXMI" }
           try { Send "play" @{ update = $false }; throw "started twice" } catch { if ("$($_.ErrorDetails.Message)" -notlike "*already open*") { throw } }
+          foreach ($o in "cache_shaders = 1", "additional_foreground_window = ZZZ Mod Configurator sends a key to the game") { if (-not (Select-String -Path $ini -SimpleMatch $o)) { throw "d3dx.ini has no '$o'" } }
+          # The app's own window is open and in front. A switched mod must be loaded by the game behind it.
+          Stop-Process $app; Start-Sleep 8
+          Get-ChildItem $game -Filter *.txt | ForEach-Object { "$($_.Name): $(Get-Content $_)" }
+          $app = Start-Process "dist\ZZZ Mod Configurator.exe" -ArgumentList "-data", "`"$t\app\data`"" -PassThru
+          Start-Sleep 12; $app.Refresh()
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          Add-Type -Name Front -Namespace Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();'
+          $win = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+          function Find($name) {
+            foreach ($try in 1..15) {
+              $e = @($win.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition)) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1
+              if ($e) { return $e }
+              Start-Sleep 1
+            }
+            throw "the page does not show '$name'"
+          }
+          function Click($name) {
+            $e = Find $name; $x = $null
+            if ($e.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$x)) { $x.Toggle() } else { $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+          }
+          $migoto = "$own\ZZMI\d3d11_log.txt"
+          function Lines { $f = [IO.File]::Open($migoto, "Open", "Read", "ReadWrite, Delete"); $r = [IO.StreamReader]::new($f); $x = $r.ReadToEnd(); $r.Close(); $x -split "`n" }
+          function Reloads { @(Lines | Where-Object { $_ -like "*Reloaded config*" }).Count }
+          $front = [Win.Front]::SetForegroundWindow($app.MainWindowHandle); Start-Sleep 1
+          "In front: $front, $([Win.Front]::GetForegroundWindow() -eq $app.MainWindowHandle)"
+          $n = Reloads
+          Click "Hat enabled"
+          for ($i = 0; $i -lt 20 -and (Reloads) -eq $n; $i++) { Start-Sleep 1 }
+          if ((Reloads) -ne $n + 1) { Copy-Item $migoto dist; Lines | Select-Object -Last 40; throw "the game loaded the mods $((Reloads) - $n) times after a change" }
+          if (-not (Test-Path "$own\ZZMI\Mods\Bella\DISABLED_Hat")) { throw "the mod is still on" }
+          Click "Load the mods again in the game"; Start-Sleep 3
+          if ((Reloads) -ne $n + 2) { throw "the button did not load the mods again" }
+          $all = @(Lines).Count
+          Click "Show or hide all character mods in the game"; Start-Sleep 2
+          Lines | Select-Object -Skip $all -First 20
+          $app.Refresh()
+          if ($app.MainWindowTitle -ne "ZZZ Mod Configurator") { throw "the window kept the title '$($app.MainWindowTitle)'" }
+          Write-Host "::notice::the game behind the app loaded a changed mod by itself"
+          Stop-Process $app; Start-Sleep 3
+          $app = Start-Process "dist\ZZZ Mod Configurator.exe" -ArgumentList "-no-window", "-data", "`"$t\app\data`"" -RedirectStandardOutput "$t\url.txt" -PassThru
+          Start-Sleep 5
+          $url = "$(Get-Content "$t\url.txt")".Trim(); $api = ($url -split "\?")[0] + "api"
+          Invoke-WebRequest $url -SessionVariable web | Out-Null
           Get-Process "ZenlessZoneZero", "XXMI Launcher" -ErrorAction SilentlyContinue | Stop-Process -Force
           # Without skipping, the launcher's own window opens.
           Start-Sleep 3

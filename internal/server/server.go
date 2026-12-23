@@ -22,6 +22,7 @@ import (
 	"github.com/fgxdu00/zzz-mod-configurator/internal/library"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/store"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/update"
+	"github.com/fgxdu00/zzz-mod-configurator/internal/xxmi"
 )
 
 const cookie = "zmc"
@@ -228,6 +229,30 @@ func (s *Server) routes() http.Handler {
 		v.SkipLauncher = in.On
 		return none{}, a.Store.SaveSettings(v)
 	}))
+	mux.HandleFunc("POST /api/xxmi/tune", post(func(in struct{ Cache, Reload *bool }) (any, error) {
+		return none{}, a.Tuning(in.Cache, in.Reload)
+	}))
+	mux.HandleFunc("POST /api/game", post(func(in struct{ Reload bool }) (any, error) { return none{}, a.PressInGame(in.Reload) }))
+	mux.HandleFunc("GET /api/sets", func(w http.ResponseWriter, r *http.Request) {
+		v, err := a.Store.Sets()
+		reply(w, v, err)
+	})
+	mux.HandleFunc("POST /api/sets/save", post(func(in struct {
+		ID, Name string
+		Mods     []string
+	}) (any, error) {
+		return a.SaveSet(in.ID, in.Name, in.Mods)
+	}))
+	mux.HandleFunc("POST /api/sets/delete", post(func(in struct{ ID string }) (any, error) { return none{}, a.DeleteSet(in.ID) }))
+	mux.HandleFunc("POST /api/sets/use", post(func(in struct {
+		ID   string
+		Mods []string // instead of a preset, for undo
+	}) (any, error) {
+		if in.ID == "" {
+			return a.UseMods(in.Mods)
+		}
+		return a.UseSet(in.ID)
+	}))
 	mux.HandleFunc("POST /api/play", post(func(in struct{ Update bool }) (any, error) { return none{}, a.Play(in.Update) }))
 	mux.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]bool{"ready": s.Update.Ready()}, nil)
@@ -338,6 +363,16 @@ func (s *Server) routes() http.Handler {
 		if in.What == "data" {
 			return none{}, s.Open(a.Store.Dir)
 		}
+		if in.What == "mods" {
+			set, err := a.Store.Settings()
+			if err != nil {
+				return nil, err
+			}
+			if set.ModsDir == "" {
+				return nil, app.ErrNoFolder
+			}
+			return none{}, s.Open(set.ModsDir)
+		}
 		if in.What == "xxmi" {
 			return none{}, s.Open(a.XXMI.Dir)
 		}
@@ -395,6 +430,18 @@ func (s *Server) browse(mux *http.ServeMux) {
 		return a.InstalledCards(r.Context(), r.FormValue("fresh") != "")
 	})
 	get("/api/downloads", func(*http.Request, func(string) int) (any, error) { return a.Downloads(), nil })
+	get("/api/traffic", func(*http.Request, func(string) int) (any, error) { return a.Traffic(), nil })
+	get("/api/drives", func(*http.Request, func(string) int) (any, error) {
+		set, err := a.Store.Settings()
+		return map[string]any{"drives": xxmi.Drives(), "mods": set.ModsDir}, err
+	})
+	one := func(path string, f func(id int) error) {
+		mux.HandleFunc("POST /api/downloads/"+path, post(func(in struct{ ID int }) (any, error) { return none{}, f(in.ID) }))
+	}
+	one("pause", a.Pause)
+	one("resume", a.Resume)
+	one("told", func(id int) error { a.Tell(id); return nil })
+	one("clear", func(int) error { a.ClearDone(); return nil })
 
 	get("/api/favorites", func(*http.Request, func(string) int) (any, error) { return a.Store.Favorites() })
 	get("/api/favorites/renew", func(r *http.Request, _ func(string) int) (any, error) { return a.RenewFavorites(r.Context()) })

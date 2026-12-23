@@ -1,0 +1,114 @@
+// The page with all downloads, their speed and the room on the disks.
+import { api, el, icon, main } from "./ui.js";
+import { dropMenu, go, guard, render, state } from "./app.js";
+import { drop, openPage, rate, retry, showInstalled, size, watch } from "./browse.js";
+import { openSettings } from "./settings.js";
+
+const speed = (n) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " MB/s";
+function left(s) {
+  if (!Number.isFinite(s)) return "";
+  const m = Math.floor(s / 60), h = Math.floor(m / 60);
+  return h ? h + " h " + (m % 60) + " min left" : m ? m + " min " + Math.floor(s % 60) + " s left" : Math.max(1, Math.round(s)) + " s left";
+}
+const act = (path, id) => guard(async () => { await api("downloads/" + path, { id }); watch(); tick(); });
+const names = { waiting: "Waiting", paused: "Paused", unpacking: "Unpacking", downloading: "Downloading", failed: "Failed" };
+const button = (shape, text, run) => el("button", { class: "tool", title: text, "aria-label": text, onclick: run }, icon(shape));
+
+function row(d) {
+  const more = dropMenu("", "", "\u22ef", [[
+    d.mod > 0 ? ["Open mod page", false, guard(() => openPage(d.mod))] : null,
+    d.mod > 0 ? ["Open in the web browser", false, guard(() => api("web", { url: "https://gamebanana.com/mods/" + d.mod }))] : null,
+    d.state === "done" ? ["Open folder", false, guard(() => api("open", { mod: d.key }))] : null].filter(Boolean)]);
+  more.firstChild.setAttribute("aria-label", "More about " + d.name);
+  const busy = d.state !== "done" && d.state !== "failed";
+  return el("div", { class: "issue load", "data-id": d.id, "data-state": d.state, "data-p": d.picture || "" },
+    el("div", { class: "shotbox" }, d.picture ? el("img", { src: d.picture, alt: "", class: d.adult && state.blur ? "blur" : null }) : null),
+    el("div", { class: "about" }, el("h3", {}, d.name),
+      busy ? el("progress", { max: 1, "aria-label": d.name }) : null,
+      el("p", { class: d.state === "failed" ? "bad" : "dim", "data-t": "now" }),
+      busy ? el("p", { class: "dim facts" }, el("span", {}, icon("download"), el("span", { "data-t": "got" })), el("span", {}, icon("disk"), el("span", { "data-t": "written" }))) : null),
+    el("div", { class: "keys" },
+      d.state === "paused" ? button("play", "Resume", act("resume", d.id)) : d.mod > 0 && (d.state === "downloading" || d.state === "waiting") ? button("pause", "Pause", act("pause", d.id)) : null,
+      d.state === "failed" && d.mod > 0 ? el("button", { onclick: guard(async () => { await retry(d.id); tick(); }) }, "Try again") : null,
+      d.state === "done" ? el("button", { onclick: guard(() => showInstalled(d.key)) }, "Show") : null,
+      button("off", busy ? "Cancel" : "Take off the list", guard(async () => { await drop(d.id); tick(); })),
+      d.mod > 0 || d.state === "done" ? more : null));
+}
+
+function write(n, d) {
+  const put = (k, text) => { const t = n.querySelector("[data-t=" + k + "]"); if (t && t.textContent !== text) t.textContent = text; };
+  const all = d.total || d.size, part = d.state === "unpacking" ? 0 : d.got / all, by = d.state === "downloading" ? rate(d) : 0;
+  put("now", d.state === "failed" ? d.error[0].toUpperCase() + d.error.slice(1) + "." : d.state === "done" ? (d.again ? "Reinstalled" : d.update ? "Updated" : d.mod < 0 ? "Added" : "Installed") + (d.on ? " and enabled" : " and disabled") + (d.size ? ", " + size(d.size) : "")
+    : [names[d.state], all && d.state !== "unpacking" ? Math.floor(part * 100) + "%" : "", by ? speed(by) : "", by ? left((d.total - d.got) / by) : ""].filter(Boolean).join("  \u00b7  "));
+  put("got", "Downloaded " + (d.state === "unpacking" ? size(d.size) : (d.got ? size(d.got) : "0")) + (all && d.state !== "unpacking" ? " of " + size(all) : ""));
+  put("written", "Written " + (d.written ? size(d.written) : "0"));
+  const bar = n.querySelector("progress");
+  if (bar) { if (d.state === "unpacking" || d.state === "downloading" && !all) bar.removeAttribute("value"); else bar.value = all ? part : 0; }
+}
+
+// A line of the last minute. Its top is the fastest second.
+function graph(kind, list) {
+  const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), top = Math.max(1, ...list);
+  s.setAttribute("viewBox", "0 0 118 44"); s.setAttribute("preserveAspectRatio", "none"); s.setAttribute("class", "graph " + kind); s.setAttribute("aria-hidden", "true");
+  const at = [...Array(60 - list.length).fill(0), ...list].map((v, i) => i * 2 + "," + (42 - v / top * 39).toFixed(1));
+  for (const [tag, points] of [["polygon", "0,44 " + at.join(" ") + " 118,44"], ["polyline", at.join(" ")]]) {
+    const p = document.createElementNS(ns, tag); p.setAttribute("points", points); s.append(p);
+  }
+  return s;
+}
+
+let tick = () => {};
+export async function renderDownloads() {
+  const groups = { now: el("div"), done: el("div") }, tools = el("div", { class: "keys" }), empty = el("p", { class: "empty" }, "Nothing is downloading. Mods you install in Browse show up here.");
+  const doneHead = el("div", { class: "line split finished" }, el("h3", {}, "Finished"), el("button", { class: "quiet", onclick: act("clear", 0) }, "Clear the list"));
+  const net = el("div"), disk = el("div"), drives = el("div");
+  const page = el("div", { class: "loads" }, el("div", { class: "head" }, el("h2", {}, "Downloads"), el("span", { class: "grow" }), tools,
+    button("settings", "Download settings", guard(() => openSettings("browse"))), button("folder", "Open the mods folder", guard(() => api("open", { what: "mods" })))),
+  el("div", {}, empty, groups.now, doneHead, groups.done),
+  el("aside", {}, el("h3", {}, "Speed"), net, disk, el("h3", {}, "Disk space"), drives));
+  main.replaceChildren(page);
+
+  function fill(box, list) {
+    const have = new Map([...box.children].map((n) => [n.dataset.id, n]));
+    list.forEach((d, i) => {
+      let n = have.get(String(d.id));
+      have.delete(String(d.id));
+      if (!n || n.dataset.state !== d.state || n.dataset.p !== (d.picture || "")) { const fresh = row(d); if (n) n.replaceWith(fresh); n = fresh; }
+      write(n, d);
+      if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null);
+    });
+    for (const n of have.values()) n.remove();
+  }
+  const line = (box, shape, kind, text, list) => box.replaceChildren(el("div", { class: "rate" }, el("div", {}, el("strong", {}, icon(shape), text), el("span", { class: "dim" }, speed(list[list.length - 1] || 0))), graph(kind, list)));
+
+  tick = async () => {
+    if (!page.isConnected) return;
+    const [ds, seconds] = await Promise.all([api("downloads"), api("traffic")]);
+    if (!page.isConnected) return;
+    const rank = { unpacking: 0, downloading: 0, waiting: 1, paused: 2, failed: 3 };
+    const now = ds.filter((d) => d.state !== "done").sort((x, y) => rank[x.state] - rank[y.state] || x.id - y.id), done = ds.filter((d) => d.state === "done").reverse();
+    fill(groups.now, now);
+    fill(groups.done, done);
+    empty.hidden = now.length > 0 || done.length > 0;
+    doneHead.hidden = !done.length;
+    const runs = now.some((d) => d.mod > 0 && (d.state === "downloading" || d.state === "waiting")), rests = now.some((d) => d.state === "paused"), mode = runs + "/" + rests + "/" + now.length;
+    if (tools.dataset.mode !== mode) {
+      tools.dataset.mode = mode;
+      tools.replaceChildren(...(now.length > 1 ? [runs ? el("button", { onclick: act("pause", 0) }, "Pause all") : "", rests ? el("button", { onclick: act("resume", 0) }, "Resume all") : ""] : []));
+    }
+    line(net, "download", "net", "Download", seconds.map((t) => t.net));
+    line(disk, "disk", "write", "Written", seconds.map((t) => t.disk));
+  };
+  const room = async () => {
+    const { drives: list, mods } = await api("drives");
+    drives.replaceChildren(...list.map((d) => {
+      const own = mods.toLowerCase().startsWith(d.path.toLowerCase()), part = 1 - d.free / d.total;
+      return el("div", { class: "drive" }, el("div", { class: "line split" }, el("strong", {}, (d.name || "Local disk") + " (" + d.path.slice(0, 2) + ")"), el("span", { class: "dim" }, size(d.free) + " free of " + size(d.total))),
+        el("progress", { class: "disk" + (part > 0.9 ? " full" : ""), max: 1, value: part, "aria-label": "Used" }),
+        own ? [el("p", { class: "dim" }, "Mods are installed here:"), el("div", { class: "line" }, el("span", { class: "path", title: mods }, mods), el("button", { onclick: guard(() => openSettings("general")) }, "Change"))] : null);
+    }));
+  };
+  await Promise.all([tick(), room()]);
+  const often = setInterval(() => { if (page.isConnected) tick().catch(() => {}); else clearInterval(often); }, 700);
+  const seldom = setInterval(() => { if (page.isConnected) room().catch(() => {}); else clearInterval(seldom); }, 10000);
+}

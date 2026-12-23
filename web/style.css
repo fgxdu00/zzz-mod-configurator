@@ -393,3 +393,65 @@ dialog.viewer { width: 100vw; height: 100vh; max-width: none; max-height: none; 
 .part .switch { overflow-wrap: anywhere; text-align: left; }
 .part.is-off .switch > :last-child { color: var(--dim); }
 #toast button { flex: none; white-space: nowrap; }
+
+/* The game, while it runs */
+#game { display: flex; align-items: center; gap: 2px; padding: 0 4px 6px 12px; margin-top: -4px; font-size: 12px; color: var(--good); }
+#game > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane #game button { width: auto; padding: 5px; color: var(--text); border-radius: 5px; }
+#loading { background: var(--accent); color: var(--on-accent); }
+#cats button { gap: 10px; }
+.pane .dl button.cat { flex: 1; padding: 0; display: block; }
+.pane .dl button.cat:hover { background: none; text-decoration: underline; }
+
+/* Presets */
+.issue.set.now { border-color: var(--accent); }
+.issue.set .keys .good { padding: 0 6px; }
+.issue.set .quiet { display: grid; padding: 6px; }
+.strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.strip > span { width: 52px; border-radius: 5px; overflow: hidden; }
+.strip .more { display: grid; place-items: center; background: var(--raise); }
+.strip .blur, .grid.small .blur { filter: blur(9px); }
+.grid.small { grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 10px; }
+.grid.small .name { font-size: 12px; }
+.grid.small .words { padding: 6px 8px 8px; }
+.who { font-size: 14px; margin: 16px 0 8px; }
+.picks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; position: sticky; top: 0; z-index: 2; background: var(--panel); padding-block: 6px; }
+.menu .items button { max-width: 340px; }
+
+/* Downloads */
+.loads { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 10px 24px; padding: 22px 28px 40px; max-width: 1320px; align-items: start; }
+.loads > .head { grid-column: 1 / -1; }
+.tool { display: grid; padding: 7px; }
+.load { display: grid; grid-template-columns: 168px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 10px 14px 10px 10px; position: relative; }
+.load h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.load progress { height: 6px; border-radius: 3px; margin: 8px 0; }
+.load p { font-size: 13px; overflow-wrap: anywhere; }
+.load .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; font-variant-numeric: tabular-nums; }
+.load .facts > span { display: flex; align-items: center; gap: 6px; }
+.finished { align-items: center; margin-top: 14px; }
+.load .facts .icon { width: 15px; height: 15px; }
+.load .menu > button { padding: 4px 9px; }
+.shotbox { aspect-ratio: 16/9; border-radius: 6px; overflow: hidden; background: var(--raise); }
+.shotbox img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 25%; display: block; }
+[data-state=done] .shotbox { width: 96px; }
+.load[data-state=done], .load[data-state=failed] { grid-template-columns: 96px minmax(0, 1fr) auto; }
+.loads aside { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-top: 12px; padding-bottom: 14px; }
+.loads aside h3 { background: var(--raise); padding: 9px 16px; font-size: 14px; }
+.rate { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; align-items: center; padding: 12px 16px; }
+.rate > div { display: grid; gap: 2px; font-variant-numeric: tabular-nums; }
+.rate strong { display: flex; align-items: center; gap: 6px; }
+.rate .icon { width: 15px; height: 15px; }
+.graph { width: 100%; height: 44px; }
+.graph polyline { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.graph.net { color: #8f8ff0; }
+.graph.write { color: #d968b4; }
+.graph polyline { stroke: currentColor; }
+.graph polygon { fill: currentColor; opacity: .14; }
+.drive { padding: 12px 16px 0; font-size: 13px; }
+.drive .split { gap: 8px; }
+.drive > .line:last-child { display: flex; gap: 8px; margin-top: 6px; }
+.path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 5px 10px; }
+progress.disk { height: 6px; border-radius: 3px; margin: 8px 0 6px; }
+progress.disk::-webkit-progress-value { background: linear-gradient(90deg, #86bfe3, #9ccfa6); }
+progress.disk.full::-webkit-progress-value { background: linear-gradient(90deg, #e88b5a, #f0a093); }
+@media (max-width: 1060px) { .loads { grid-template-columns: minmax(0, 1fr); padding-inline: 18px; } }

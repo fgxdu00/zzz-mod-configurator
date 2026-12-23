@@ -1,11 +1,13 @@
 // The settings, on tabs, and the backups.
 import { api, el, main } from "./ui.js";
-import { ask, guard, load, render, state, toast, undo } from "./app.js";
+import { ask, go, guard, load, render, state, toast, undo } from "./app.js";
 import { applySettings, size } from "./browse.js";
 import { loaderSettings } from "./play.js";
 
 const tabs = { general: ["General", general], game: ["Game", async () => [await loaderSettings()]], browse: ["Browse", browse], backups: ["Backups", backups] };
 let tab = "general";
+
+export async function openSettings(name) { tab = name; await go("settings"); }
 
 export async function renderSettings() {
   const body = await tabs[tab][1](), names = Object.keys(tabs), at = tab;

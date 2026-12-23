@@ -10,9 +10,12 @@
 <body>
 <nav class="pane" aria-label="Main">
   <button id="play" hidden><i data-icon="play"></i><span></span></button>
+  <div id="game" hidden><span>The game is running</span><button id="again" title="Load the mods again in the game (F10)" aria-label="Load the mods again in the game"><i data-icon="refresh"></i></button><button id="hide" title="Show or hide all character mods in the game (F6)" aria-label="Show or hide all character mods in the game"><i data-icon="eye"></i></button></div>
   <button data-view="mods"><i data-icon="mods"></i>Mods <span id="news" class="badge" title="Mods with an update" hidden></span></button>
   <button data-view="browse"><i data-icon="browse"></i>Browse</button>
+  <button data-view="sets"><i data-icon="sets"></i>Presets</button>
   <button data-view="favorites"><i data-icon="star"></i>Favorites</button>
+  <button data-view="downloads"><i data-icon="download"></i>Downloads <span id="loading" class="badge" title="Mods that are downloading" hidden></span></button>
   <button data-view="conflicts"><i data-icon="conflicts"></i>Conflicts <span id="badge" class="badge" hidden></span></button>
   <button data-view="history"><i data-icon="history"></i>History</button>
   <div id="cats" role="group" aria-label="Characters"></div>

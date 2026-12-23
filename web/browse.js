@@ -2,8 +2,9 @@
 import { $, main, dialog, el, icon, api, mentioned } from "./ui.js";
 import { isOld, learn, modID, updates } from "./updates.js";
 import { star } from "./favorites.js";
+import { inGame } from "./play.js";
 import { view } from "./viewer.js";
-import { state, toast, checkParts, binButton, guard, show, visit, load, openMod, pending, onOff, reload, removeMods, setActive, render, renderPane, dropMenu, sinceText } from "./app.js";
+import { state, toast, checkParts, binButton, guard, show, visit, load, openMod, pending, onOff, reload, removeMods, setActive, go, render, renderPane, dropMenu, sinceText } from "./app.js";
 
 const sortNames = {
   updated: "Recently updated", new: "Newest", downloads: "Most downloaded", likes: "Most liked", views: "Most viewed",
@@ -307,12 +308,18 @@ export function paneItems() {
       : one(c))),
   ];
 }
+// The small picture of a character, in a column of its own. For any other folder it stays empty.
+export function face(folder) {
+  if (!b.cats) loadCats();
+  const c = all(skins()?.kids || []).find((x) => x.icon && x.name.toLowerCase() === folder.toLowerCase());
+  return c ? el("img", { class: "face", src: c.icon, alt: "", onerror: (e) => { e.target.style.visibility = "hidden"; } }) : el("span", { class: "face" });
+}
 const closed = new Set();
 let asking = false;
 async function loadCats() {
   if (asking) return;
   asking = true;
-  try { b.cats = await api("gb/categories"); const most = Math.max(...b.cats.map((c) => c.count)); for (const c of b.cats) if (c.count < most) closed.add(c.id); if (state.view === "browse") { renderPane(); if (!b.mod && !dialog.open && $("[data-menu=kind]")) b.refill?.(); } } catch { setTimeout(() => { asking = false; if (state.view === "browse") loadCats(); }, 15000); return; }
+  try { b.cats = await api("gb/categories"); const most = Math.max(...b.cats.map((c) => c.count)); for (const c of b.cats) if (c.count < most) closed.add(c.id); renderPane(); if (state.view === "browse") { if (!b.mod && !dialog.open && $("[data-menu=kind]")) b.refill?.(); } } catch { setTimeout(() => { asking = false; loadCats(); }, 15000); return; }
   asking = false;
 }
 
@@ -416,7 +423,7 @@ function fileRow(m, f) {
     f.unsafe ? null : el("button", { title: "Install this file", "aria-label": "Install " + f.name, onclick: guard(() => startInstall(m.id, f.id)) }, icon("download")));
 }
 
-async function showInstalled(k) {
+export async function showInstalled(k) {
   if (!state.mods.some((m) => m.key === k)) await load();
   const m = state.mods.find((x) => x.key === k);
   if (!m) throw new Error("That mod is not in the mods folder any more.");
@@ -580,7 +587,7 @@ export async function watch() {
   try {
     for (;;) {
       const ds = await api("downloads");
-      const done = ds.filter((d) => d.state === "done" && !told.has(d.id));
+      const done = ds.filter((d) => d.state === "done" && !d.told && !told.has(d.id));
       for (const d of done) told.add(d.id);
       for (const d of done) busy.delete(d.mod);
       if (done.length && !dialog.open) {
@@ -595,47 +602,58 @@ export async function watch() {
         refreshBadges();
       }
       for (const d of done) {
-        api("downloads/drop", { id: d.id }).catch(() => {});
+        api("downloads/told", { id: d.id }).catch(() => {});
         if (d.on && checkParts(d.key, d.name + (d.again ? " is reinstalled." : d.update ? " is updated." : " is installed."))) continue;
-        toast(d.name + (d.again ? " is reinstalled" : d.update ? " is updated" : d.mod < 0 ? " is added" : " is installed") + (d.on ? ". Press F10 in game." : d.update ? "." : " and disabled.") + (d.leftOut ? " Left out " + d.leftOut.length + (d.leftOut.length === 1 ? " program." : " programs.") : ""),
+        toast(d.name + (d.again ? " is reinstalled" : d.update ? " is updated" : d.mod < 0 ? " is added" : " is installed") + (d.on ? "." + inGame() : d.update ? "." : " and disabled.") + (d.leftOut ? " Left out " + d.leftOut.length + (d.leftOut.length === 1 ? " program." : " programs.") : ""),
           { label: "Show", run: guard(() => showInstalled(d.key)) });
       }
       const open = ds.filter((d) => d.state !== "done");
       draw(open);
-      if (!open.some((d) => d.state !== "failed")) return;
+      if (!open.some((d) => d.state !== "failed" && d.state !== "paused")) return;
       await new Promise((r) => setTimeout(r, 350));
     }
   } catch { /* the next install starts it again */ } finally { watching = false; }
 }
 
-// The speed of a download over the last few seconds.
+// The speed of a download over the last few seconds, in bytes per second.
 const seen = new Map();
-function speed(d) {
+export function rate(d) {
   const now = performance.now(), last = seen.get(d.id) || [];
   if (last.length && d.got < last[last.length - 1].got) last.length = 0;
   last.push({ now, got: d.got });
   while (last.length > 2 && now - last[0].now > 4000) last.shift();
   seen.set(d.id, last);
   const time = now - last[0].now;
-  return time < 1000 ? "" : ", " + ((d.got - last[0].got) / time / 1000).toFixed(1) + " MB/s";
+  return time < 1000 ? 0 : (d.got - last[0].got) / time * 1000;
 }
+const speed = (d) => { const n = rate(d); return n ? ", " + (n / 1e6).toFixed(1) + " MB/s" : ""; };
+
+export async function drop(id) { await api("downloads/drop", { id }); watch(); }
+export async function retry(id) { await api("downloads/retry", { id }); watch(); }
+
+const quiet = new Set(); // failed ones that the pane does not show any more; the page with the downloads does
 
 function draw(ds) {
+  const n0 = ds.filter((d) => d.state !== "failed").length;
+  $("#loading").textContent = n0;
+  $("#loading").hidden = !n0;
+  ds = ds.filter((d) => !quiet.has(d.id));
   const box = $("#downloads"), have = new Map([...box.children].map((n) => [n.dataset.id, n]));
   box.hidden = !ds.length;
   for (const d of ds) {
-    const id = String(d.id), text = { waiting: "Waiting", unpacking: "Unpacking", failed: d.error, downloading: d.total ? size(d.got) + " of " + size(d.total) + speed(d) : "Starting" }[d.state];
+    const id = String(d.id), text = { waiting: "Waiting", unpacking: "Unpacking", paused: "Paused" + (d.total ? ", " + size(d.got) + " of " + size(d.total) : ""), failed: d.error, downloading: d.total ? size(d.got) + " of " + size(d.total) + speed(d) : "Starting" }[d.state];
     let n = have.get(id);
     have.delete(id);
     if (!n || n.dataset.state !== d.state) {
-      const drop = guard(async () => { await api("downloads/drop", { id: d.id }); n.remove(); box.hidden = !box.children.length; });
+      const close = guard(async () => { if (d.state === "failed") quiet.add(d.id); else await drop(d.id); n.remove(); box.hidden = !box.children.length; });
       const fresh = el("div", { class: "dl", "data-id": id, "data-state": d.state },
-        el("div", { class: "line" }, el("span", { class: "cat", title: d.name }, d.name), el("button", { "aria-label": (d.state === "failed" ? "Close " : "Cancel ") + d.name, title: d.state === "failed" ? "Close" : "Cancel", onclick: drop }, icon("off"))),
+        el("div", { class: "line" }, el("button", { class: "cat", title: "Open the downloads", onclick: guard(() => go("downloads")) }, d.name),
+          d.state === "paused" ? el("button", { "aria-label": "Resume " + d.name, title: "Resume", onclick: guard(async () => { await api("downloads/resume", { id: d.id }); watch(); }) }, icon("play")) : null, el("button", { "aria-label": (d.state === "failed" ? "Close " : "Cancel ") + d.name, title: d.state === "failed" ? "Close" : "Cancel", onclick: close }, icon("off"))),
         d.state === "failed" ? null : el("progress", { max: 1, "aria-label": d.name }), el("div", { class: "dim info" }),
-        d.state === "failed" ? el("div", { class: "line" }, d.mod < 0 ? null : el("button", { class: "again", onclick: guard(async () => { await api("downloads/retry", { id: d.id }); watch(); }) }, "Try again"), el("button", { class: "again", onclick: drop }, "Dismiss")) : null);
+        d.state === "failed" ? el("div", { class: "line" }, d.mod < 0 ? null : el("button", { class: "again", onclick: guard(() => retry(d.id)) }, "Try again"), el("button", { class: "again", onclick: close }, "Dismiss")) : null);
       if (d.state === "failed") {
         let timer;
-        const wait = () => { clearTimeout(timer); timer = setTimeout(() => { if (!fresh.isConnected) return; if (document.hasFocus()) drop(); else wait(); }, failedFor); };
+        const wait = () => { clearTimeout(timer); timer = setTimeout(() => { if (!fresh.isConnected) return; if (document.hasFocus()) close(); else wait(); }, failedFor); };
         fresh.addEventListener("pointerenter", () => clearTimeout(timer));
         fresh.addEventListener("pointerleave", wait);
         wait();
@@ -645,7 +663,7 @@ function draw(ds) {
     }
     n.querySelector(".info").textContent = text;
     const bar = n.querySelector("progress");
-    if (bar) { if (d.state === "downloading" && d.total) bar.value = d.got / d.total; else bar.removeAttribute("value"); }
+    if (bar) { if ((d.state === "downloading" || d.state === "paused") && d.total) bar.value = d.got / d.total; else bar.removeAttribute("value"); }
   }
   for (const n of have.values()) n.remove();
 }

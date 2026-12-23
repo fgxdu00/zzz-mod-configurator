@@ -31,16 +31,20 @@ type setup struct {
 
 // Loader is everything the window shows about the app's own XXMI.
 type Loader struct {
-	Dir       string        `json:"dir"`
-	Mods      string        `json:"mods"`
-	Installed bool          `json:"installed"`
-	Own       bool          `json:"own"` // the app shows the mods this XXMI loads
-	Versions  xxmi.Versions `json:"versions"`
-	Latest    xxmi.Versions `json:"latest"`
-	Update    bool          `json:"update"`
-	Game      string        `json:"game"`
-	Skip      bool          `json:"skip"`
-	Job       *Job          `json:"job"`
+	Dir       string         `json:"dir"`
+	Mods      string         `json:"mods"`
+	Installed bool           `json:"installed"`
+	Own       bool           `json:"own"` // the app shows the mods this XXMI loads
+	Versions  xxmi.Versions  `json:"versions"`
+	Latest    xxmi.Versions  `json:"latest"`
+	Update    bool           `json:"update"`
+	Game      string         `json:"game"`
+	Skip      bool           `json:"skip"`
+	Cache     bool           `json:"cache"`  // the mod loader keeps the shaders it made
+	Reload    bool           `json:"reload"` // changes are loaded in the running game
+	Playing   xxmi.GameState `json:"playing"`
+	Listens   bool           `json:"listens"` // the running game hears the app
+	Job       *Job           `json:"job"`
 }
 
 func samePath(a, b string) bool {
@@ -54,7 +58,13 @@ func (a *App) Loader() (*Loader, error) {
 	}
 	h, s := a.XXMI, &a.setup
 	l := &Loader{Dir: h.Dir, Mods: h.Mods(), Installed: h.Installed(), Own: samePath(set.ModsDir, h.Mods()),
-		Versions: h.Versions(), Game: h.GameDir(), Skip: set.SkipLauncher}
+		Versions: h.Versions(), Game: h.GameDir(), Skip: set.SkipLauncher, Cache: !set.NoCache, Reload: !set.NoReload, Playing: a.game.look()}
+	if l.Installed {
+		a.tune(set.NoCache, l.Playing) // what fails now is tried again the next time
+	}
+	a.game.mu.Lock()
+	l.Listens = l.Installed && l.Own && l.Playing.Running && !a.game.old
+	a.game.mu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.job != nil {
@@ -187,5 +197,26 @@ func (a *App) Play(update bool) error {
 	if err != nil {
 		return err
 	}
+	if a.XXMI.Installed() {
+		a.tune(set.NoCache, a.game.look()) // the game also starts without it
+	}
 	return a.XXMI.Play(set.SkipLauncher, update)
+}
+
+// Tuning changes how the mod loader works with the game. What is nil stays.
+func (a *App) Tuning(cache, reload *bool) error {
+	set, err := a.Store.Settings()
+	if err != nil {
+		return err
+	}
+	if cache != nil {
+		set.NoCache = !*cache
+	}
+	if reload != nil {
+		set.NoReload = !*reload
+	}
+	if err := a.Store.SaveSettings(set); err != nil || !a.XXMI.Installed() {
+		return err
+	}
+	return a.tune(set.NoCache, a.game.look())
 }

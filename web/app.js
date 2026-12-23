@@ -1,7 +1,9 @@
-import { again, applySettings, closePage, findFor, openPage, paneItems, place as browsePlace, refreshBadges, reinstall, renderBrowse, restore, watch } from "./browse.js";
+import { again, applySettings, closePage, face, findFor, openPage, paneItems, place as browsePlace, refreshBadges, reinstall, renderBrowse, restore, watch } from "./browse.js";
 import { isFavorite, learnFavorites, renderFavorites, setFavorite, star } from "./favorites.js";
 import { renderHistory } from "./history.js";
-import { refreshLoader, startPlay } from "./play.js";
+import { renderDownloads } from "./downloads.js";
+import { inGame, refreshLoader, startPlay } from "./play.js";
+import { learnSets, renderSets, setMenu } from "./sets.js";
 import { renderSettings } from "./settings.js";
 import { view } from "./viewer.js";
 import { addMod } from "./add.js";
@@ -35,6 +37,7 @@ export async function load() {
   const { version } = await api("version"); // first, so a change during loading is noticed later
   const [lib, set, favorites] = await Promise.all([api("library"), api("settings"), api("favorites")]);
   learnFavorites(favorites);
+  await learnSets();
   state.mods = lib.mods;
   state.blur = set.settings.blurNsfw;
   applySettings(set.settings);
@@ -141,6 +144,8 @@ for (const type of ["mousedown", "mouseup"]) {
   });
 }
 addEventListener("keydown", (e) => {
+  // The app itself presses these for the game, and the window should not react to them.
+  if ((e.key === "F10" || e.key === "F6") && !e.ctrlKey && !e.altKey && !e.shiftKey) { e.preventDefault(); return; }
   if (e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !dialog.open) {
     e.preventDefault();
     if (e.key === "ArrowLeft") back(); else forward();
@@ -163,7 +168,7 @@ export async function render() {
   renderPane();
   if (state.mod) { renderMod(); main.scrollTop = 0; return; }
   if (state.view === "browse") return renderBrowse(); // it scrolls by itself
-  await { mods: renderMods, favorites: renderFavorites, conflicts: renderConflicts, history: renderHistory, settings: renderSettings }[state.view]();
+  await { mods: renderMods, favorites: renderFavorites, sets: renderSets, downloads: renderDownloads, conflicts: renderConflicts, history: renderHistory, settings: renderSettings }[state.view]();
   main.scrollTop = state.view === "mods" ? state.listY : 0;
 }
 
@@ -190,7 +195,7 @@ export function renderPane() {
   if (state.cat && !counts.has(state.cat)) state.cat = "";
   $("#cats").replaceChildren(...[...counts].sort((a, b) => a[0].localeCompare(b[0])).map(([c, [on, all]]) =>
     el("button", { "aria-current": inMods && state.cat === c ? "page" : null, title: on + " of " + all + " enabled", onclick: guard(() => go("mods", c)) },
-      el("span", { class: "cat" }, c), el("span", { class: "dim" }, all))));
+      face(c), el("span", { class: "cat" }, c), el("span", { class: "dim" }, all))));
 }
 
 /* ---------- mods ---------- */
@@ -362,7 +367,7 @@ export async function setActive(mods, on) {
   const clash = on && keys.size === 1 && partInTheWay(mods[0].key);
   if (clash) { offerPart(mods[0].name + " is enabled.", clash); return; }
   const n = keys.size, what = n === 1 ? mods[0].name + " is" : n + " mods are";
-  toast(what + (on ? " enabled." : " disabled.") + " Press F10 in game.");
+  toast(what + (on ? " enabled." : " disabled.") + inGame());
 }
 
 /* ---------- parts of a mod ---------- */
@@ -381,7 +386,7 @@ export async function setPart(mod, part, on, name) {
       main.scrollTop = y;
     } else if (state.view === "mods") state.refill(); else if (state.view === "conflicts") await render();
   }
-  toast(name + (on ? " is switched on." : " is switched off.") + " Press F10 in game.");
+  toast(name + (on ? " is switched on." : " is switched off.") + inGame());
 }
 
 // A part of another enabled mod that changes the same thing as this mod.
@@ -465,7 +470,7 @@ async function hideCredits() {
     if (mods.length) {
       await api("apply", mods.map((m) => ({ mod: m.id, hide: true })));
       const last = (await api("backups"))[0];
-      text = "Removed the credits of " + (mods.length === 1 ? mods[0].name : mods.length + " mods") + ". Press F10 in game to load it.";
+      text = "Removed the credits of " + (mods.length === 1 ? mods[0].name : mods.length + " mods") + "." + inGame();
       action = { label: "Undo", run: guard(() => undo(last)) };
     }
   } finally {
@@ -481,14 +486,15 @@ function renderMods() {
     type: "search", placeholder: "Search mods", "aria-label": "Search mods", value: state.search,
     oninput: (e) => { state.search = e.target.value; fill(); },
   });
-  const grid = el("div"), filters = el("div", { class: "filters" }), title = el("h2");
+  const presets = el("div"), grid = el("div"), filters = el("div", { class: "filters" }), title = el("h2");
   // The search box stays in place while the rest is redrawn, or it would lose the cursor.
-  main.replaceChildren(el("div", { class: "list" }, el("div", { class: "head" }, title, el("span", { class: "grow" }), search, el("button", { class: "with main", id: "add", onclick: guard(() => addMod()) }, icon("plus"), "Add mod")), filters, grid));
+  main.replaceChildren(el("div", { class: "list" }, el("div", { class: "head" }, title, el("span", { class: "grow" }), presets, search, el("button", { class: "with main", id: "add", onclick: guard(() => addMod()) }, icon("plus"), "Add mod")), filters, grid));
 
   function fill() {
     renderPane();
     const news = newsButtons(fill), shown = visible(), ids = new Set(shown.map((m) => m.id));
     title.textContent = state.cat || "Mods";
+    presets.replaceChildren(setMenu() || "");
     filters.replaceChildren(
       el("span", { class: "dim" }, shown.length + (shown.length === 1 ? " mod" : " mods")),
       ...news,
@@ -705,10 +711,10 @@ function renderMod() {
   function presetSection() {
     const values = () => Object.fromEntries(parts.filter((f) => f.options.length)
       .map((f) => [f.rel.toLowerCase(), Object.fromEntries(f.options.filter((o) => !o.menu).map((o) => [o.var, current(f, o)]))]));
-    const box = el("input", { type: "text", placeholder: "Name this look", "aria-label": "Preset name", maxlength: 60, value: state.presetName,
+    const box = el("input", { type: "text", placeholder: "Name this look", "aria-label": "Name of the look", maxlength: 60, value: state.presetName,
       oninput: (e) => { state.presetName = e.target.value; } });
     const reload = async () => { state.mod.presets = (await api("mod?id=" + encodeURIComponent(m.id))).presets; redraw(); };
-    return el("section", {}, el("h3", {}, "Presets"),
+    return el("section", {}, el("h3", {}, "Saved looks"),
       presets.map((p) => el("div", { class: "row" }, el("span", {}, p.name), el("div", { class: "keys" },
         el("button", {
           onclick: () => {
@@ -722,7 +728,7 @@ function renderMod() {
         }, "Use"),
         el("button", {
           class: "quiet", onclick: guard(async () => {
-            if (await ask("Delete this preset?", "\u201c" + p.name + "\u201d will be gone. The mod itself does not change.", "Delete")) {
+            if (await ask("Delete this look?", "\u201c" + p.name + "\u201d will be gone. The mod itself does not change.", "Delete")) {
               await api("preset/delete", { mod: m.id, name: p.name }); await reload();
             }
           }),
@@ -731,13 +737,13 @@ function renderMod() {
         class: "keys", onsubmit: guard(async (e) => {
           e.preventDefault();
           if (presets.some((p) => p.name.toLowerCase() === box.value.trim().toLowerCase()) &&
-            !(await ask("Replace this preset?", "There already is a preset with that name.", "Replace"))) return;
+            !(await ask("Replace this look?", "There already is a look with that name.", "Replace"))) return;
           await api("preset", { mod: m.id, preset: { name: box.value, values: values(), time: new Date().toISOString() } });
           state.presetName = "";
           await reload();
-          toast("Preset saved.");
+          toast("Look saved.");
         }),
-      }, box, el("button", {}, "Save this look as a preset")));
+      }, box, el("button", {}, "Save this look")));
   }
   main.replaceChildren(el("div", { class: "mod" }, aside, content));
 }
@@ -848,7 +854,7 @@ async function review(changes, after) {
   after();
   await reload();
   const last = (await api("backups"))[0];
-  toast("Saved. Press F10 in game to load it.", { label: "Undo", run: guard(() => undo(last)) });
+  toast("Saved." + inGame(), { label: "Undo", run: guard(() => undo(last)) });
 }
 
 export async function reload() {
@@ -873,7 +879,7 @@ export async function removeMods(mods) {
   refreshBadges();
   if (state.view === "mods" && !state.mod) state.refill(); else renderPane();
   if (problem) throw problem;
-  toast((mods.length === 1 ? mods[0].name + " is" : mods.length + " mods are") + " removed." + (mods.some((m) => m.active) ? " Press F10 in game." : ""), {
+  toast((mods.length === 1 ? mods[0].name + " is" : mods.length + " mods are") + " removed." + (mods.some((m) => m.active) ? inGame() : ""), {
     label: "Undo", run: guard(async () => {
       try { for (const e of gone) await api("undo", { id: e.id }); } finally {
         await load();
@@ -895,7 +901,7 @@ export async function undo(entry, force = false) {
     return;
   }
   await reload();
-  toast("Undone. Press F10 in game to load it.");
+  toast("Undone." + inGame());
 }
 
 /* ---------- conflicts ---------- */

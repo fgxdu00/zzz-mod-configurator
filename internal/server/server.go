@@ -318,6 +318,22 @@ func (s *Server) routes() http.Handler {
 		}
 		return none{}, a.Store.SaveSettings(v)
 	}))
+	mux.HandleFunc("POST /api/connections", post(func(in struct {
+		Fast  *bool
+		Count *int
+	}) (any, error) {
+		v, err := a.Store.Settings()
+		if err != nil {
+			return nil, err
+		}
+		if in.Fast != nil {
+			v.OneConnection = !*in.Fast
+		}
+		if in.Count != nil {
+			v.Connections = max(1, min(*in.Count, 8))
+		}
+		return none{}, a.Store.SaveSettings(v)
+	}))
 	mux.HandleFunc("POST /api/open", post(func(in struct{ Mod, What string }) (any, error) {
 		if in.What == "data" {
 			return none{}, s.Open(a.Store.Dir)

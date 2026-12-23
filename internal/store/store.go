@@ -32,6 +32,20 @@ type Settings struct {
 	KeepMods    int `json:"keepMods,omitempty"`    // days, for whole mods
 	KeepConfigs int `json:"keepConfigs,omitempty"` // days, for configs
 	KeepGB      int `json:"keepGB,omitempty"`      // for whole mods
+
+	OneConnection bool `json:"oneConnection,omitempty"` // fast download is off
+	Connections   int  `json:"connections,omitempty"`   // per file, for fast download; 0 is the default
+}
+
+// DownloadConnections is how many connections one file may use.
+func (s Settings) DownloadConnections() int {
+	switch {
+	case s.OneConnection:
+		return 1
+	case s.Connections <= 0:
+		return 8
+	}
+	return min(s.Connections, 8)
 }
 
 // Preset is a saved look: values per config file.

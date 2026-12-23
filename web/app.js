@@ -446,6 +446,36 @@ export function segment(options, value, set, label) {
     el("button", { "aria-pressed": String(v === value), onclick: () => set(v) }, t)));
 }
 
+// Hides the credits of every installed mod at once. It asks nothing, because Undo brings them back.
+let hiding = false;
+const showsCredits = (m) => m.files.some((f) => !f.off && f.credits.length);
+const creditsButton = () => el("button", {
+  class: "with", id: "credits", disabled: hiding, onclick: guard(hideCredits),
+  title: "Hides the \u201cCreated by\u201d text at the bottom left of the game, in all installed mods",
+}, icon("off"), hiding ? "Removing\u2026" : "Remove credits");
+
+async function hideCredits() {
+  if (hiding) return;
+  hiding = true;
+  $("#credits")?.replaceWith(creditsButton());
+  let text = "No installed mod shows credits.", action;
+  try {
+    await load(); // a mod may have been added a moment ago
+    const mods = state.mods.filter(showsCredits);
+    if (mods.length) {
+      await api("apply", mods.map((m) => ({ mod: m.id, hide: true })));
+      const last = (await api("backups"))[0];
+      text = "Removed the credits of " + (mods.length === 1 ? mods[0].name : mods.length + " mods") + ". Press F10 in game to load it.";
+      action = { label: "Undo", run: guard(() => undo(last)) };
+    }
+  } finally {
+    hiding = false;
+    $("#credits")?.replaceWith(creditsButton());
+  }
+  await reload();
+  toast(text, action);
+}
+
 function renderMods() {
   const search = el("input", {
     type: "search", placeholder: "Search mods", "aria-label": "Search mods", value: state.search,
@@ -462,7 +492,7 @@ function renderMods() {
     filters.replaceChildren(
       el("span", { class: "dim" }, shown.length + (shown.length === 1 ? " mod" : " mods")),
       ...news,
-      el("div", { class: "right" }, checkButton(), sortMenu(fill), el("button", {
+      el("div", { class: "right" }, creditsButton(), checkButton(), sortMenu(fill), el("button", {
         class: "with", "aria-pressed": String(state.selecting),
         onclick: () => { state.selecting = !state.selecting; state.picked.clear(); fill(); },
       }, icon("select"), state.selecting ? "Done" : "Select")));

@@ -8,6 +8,8 @@ It never deletes any part of a mod.
 - **Browse** GameBanana: search, categories, sorting, pictures, description and comments. Install a mod or
   one of its files with a click (zip, 7z, rar and tar) or put several files together into one mod, see which mods you have and which have an update.
   Filter by kind (skins, UI, other), character, adult mods, and mods you do not have yet.
+- **Fast download**: loads each file over several connections, because GameBanana sends little per second over one. The Browse tab
+  of the settings has the switch and the number (1 to 8). If a server does not allow it, the app goes on with one connection.
 - **Mod updates**: at every start the app looks at the GameBanana page of each installed mod and marks the ones with a
   newer version. **Check for updates** on the Mods page does it again. It only looks; press **Update** to install one.
   Mods that did not come from GameBanana are listed under **added by you** and are not looked up.
@@ -24,7 +26,8 @@ It never deletes any part of a mod.
 - **Bake**: locks the look you picked and switches the mod's hotkeys off. Works on many mods at once.
 - **Unbake**: brings the hotkeys back and keeps your look. Also works on files baked by ZZ Bind Manager.
 - **Hotkeys**: change a key or switch it off. The app warns if something else uses that key.
-- **"Created by" message**: hides the green text at the bottom left.
+- **"Created by" message**: hides the green text at the bottom left. **Remove credits** on the Mods page does it for all
+  installed mods with one click, and Undo or the Backups tab of the settings brings the text back.
 - **Conflicts**: hotkeys shared by several mods, by the mod loader or by the game; two mods that change
   the same part; baked mods the game still overrides; missing files; bakes lost in a mod update.
 - **Presets**: saves a look under a name.

@@ -40,6 +40,8 @@ var (
 type Client struct {
 	Site   string
 	HTTP   *http.Client
+	Files  *http.Client  // for several connections per file
+	Piece  int64         // how much of a file one connection takes at a time
 	Pause  time.Duration // before the second try; doubles after that
 	slots  chan struct{}
 	mu     sync.Mutex
@@ -61,7 +63,12 @@ func New() *Client {
 	t.TLSHandshakeTimeout = 10 * time.Second
 	t.ResponseHeaderTimeout = 20 * time.Second
 	t.MaxIdleConnsPerHost = 8
-	return &Client{Site: Site, HTTP: &http.Client{Transport: t}, Pause: 600 * time.Millisecond, slots: make(chan struct{}, 4), cache: map[string]*answer{}, gone: map[int]bool{}}
+	// HTTP/2 would put all parts of a file into one connection.
+	one := t.Clone()
+	one.ForceAttemptHTTP2, one.Protocols = false, new(http.Protocols)
+	one.Protocols.SetHTTP1(true)
+	one.TLSClientConfig, one.TLSNextProto = nil, nil // the copy would still offer HTTP/2 to the server
+	return &Client{Site: Site, HTTP: &http.Client{Transport: t}, Files: &http.Client{Transport: one}, Piece: 4 << 20, Pause: 600 * time.Millisecond, slots: make(chan struct{}, 4), cache: map[string]*answer{}, gone: map[int]bool{}}
 }
 
 // get returns the JSON at path. Equal requests at the same time share one download, recent
@@ -237,6 +244,10 @@ func refused(body []byte) error {
 
 // Do sends one plain GET request. The caller closes the body.
 func (c *Client) Do(ctx context.Context, address string, header map[string]string) (*http.Response, error) {
+	return c.send(ctx, c.HTTP, address, header)
+}
+
+func (c *Client) send(ctx context.Context, by *http.Client, address string, header map[string]string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
@@ -245,7 +256,7 @@ func (c *Client) Do(ctx context.Context, address string, header map[string]strin
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
-	return c.HTTP.Do(req)
+	return by.Do(req)
 }
 
 /* ---------- lists ---------- */

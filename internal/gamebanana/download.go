@@ -39,44 +39,25 @@ func (c *Client) trusted(address string) bool {
 }
 
 // Download saves a file to path. It goes on where it stopped if the connection breaks.
-func (c *Client) Download(ctx context.Context, f File, path string, progress func(got, total int64)) error {
+// conns is how many connections it may use at the same time.
+func (c *Client) Download(ctx context.Context, f File, path string, conns int, progress func(got, total int64)) error {
 	if !c.trusted(f.URL) {
 		return fmt.Errorf("the download address does not belong to GameBanana")
 	}
-	out, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
 	pause, idle := c.Pause, 0
 	for {
-		got, err := out.Seek(0, io.SeekEnd)
-		if err != nil {
-			return err
-		}
-		if f.Size <= 0 || got != f.Size {
-			err = c.part(ctx, f, out, got, progress)
-		}
+		got := length(path)
+		err := c.try(ctx, f, path, conns, progress)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		now, _ := out.Seek(0, io.SeekEnd)
-		if err == nil {
-			if f.Size > 0 && now != f.Size {
-				err = ErrFiles
-			} else if err = check(out, f.MD5); err == nil {
-				return nil
-			}
-			if now >= f.Size {
-				if e := out.Truncate(0); e != nil {
-					return e
-				}
-			}
-		}
-		if errors.Is(err, ErrNoFile) || errors.As(err, new(*os.PathError)) {
+		if err == nil || errors.Is(err, ErrNoFile) || errors.As(err, new(*os.PathError)) {
 			return err
 		}
-		if now > got && !errors.Is(err, ErrChecksum) {
+		if errors.Is(err, ErrChecksum) {
+			conns = 1 // the plain way, in case the parts did not fit together
+		}
+		if length(path) > got && !errors.Is(err, ErrChecksum) {
 			idle, pause = 0, c.Pause
 		} else if idle++; idle >= fileTries {
 			return err
@@ -86,6 +67,53 @@ func (c *Client) Download(ctx context.Context, f File, path string, progress fun
 		}
 		pause *= 2
 	}
+}
+
+func length(path string) int64 {
+	i, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return i.Size()
+}
+
+// try returns nil when the file is complete and correct.
+func (c *Client) try(ctx context.Context, f File, path string, conns int, progress func(got, total int64)) error {
+	if conns = min(conns, MaxConnections); conns > 1 {
+		if err := c.many(ctx, f, path, conns, progress); err != nil {
+			return err
+		}
+	}
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	got, err := out.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if f.Size <= 0 || got != f.Size {
+		if err := c.part(ctx, f, out, got, progress); err != nil {
+			return err
+		}
+	}
+	now, err := out.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	if f.Size > 0 && now != f.Size {
+		err = ErrFiles
+	} else {
+		err = check(out, f.MD5)
+	}
+	if err != nil && now >= f.Size {
+		return errors.Join(err, out.Truncate(0))
+	}
+	return err
 }
 
 func (c *Client) part(ctx context.Context, f File, out *os.File, got int64, progress func(got, total int64)) error {

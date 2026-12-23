@@ -4,7 +4,7 @@ import { isOld, learn, modID, updates } from "./updates.js";
 import { star } from "./favorites.js";
 import { inGame } from "./play.js";
 import { view } from "./viewer.js";
-import { state, toast, checkParts, binButton, guard, show, visit, load, openMod, pending, onOff, reload, removeMods, setActive, go, render, renderPane, dropMenu, sinceText } from "./app.js";
+import { ask, removeHint, state, toast, checkParts, binButton, guard, show, visit, load, openMod, pending, onOff, reload, removeMods, setActive, go, render, renderPane, dropMenu, sinceText } from "./app.js";
 
 const sortNames = {
   updated: "Recently updated", new: "Newest", downloads: "Most downloaded", likes: "Most liked", views: "Most viewed",
@@ -160,7 +160,7 @@ function action(c, extra = "") {
   const s = standing(c), text = { busy: busy.get(c.id) ? "Updating\u2026" : "Installing\u2026", update: "Update", installed: "Remove", "": "Install" }[s];
   return el("button", {
     class: (extra + (s === "installed" ? " remove" : extra ? " main" : "")).trim() || null, disabled: s === "busy", "aria-label": extra ? null : text + " " + c.name,
-    title: s === "installed" ? "Take this mod out of the mods folder. You can bring it back in Settings, Backups." : null,
+    title: s === "installed" ? removeHint() : null,
     onclick: guard(() => (s === "installed" ? removeInstalled(c) : startInstall(c.id, 0, c))),
   }, text);
 }
@@ -530,6 +530,8 @@ export const enableNew = () => b.enableNew;
 // Installs a mod again in place of what is there. Only a mod with several files needs a question.
 export const reinstall = (m) => startInstall(modID(m.url), 0, null, m.id, true);
 
+export const keptText = () => (state.noBackups ? "Backups of mods are switched off, so the old version and your changes to it are deleted." : "The old version and your changes to it are kept in Settings, Backups.");
+
 export async function startInstall(id, fileID, known, which, again) {
   const m = b.mod?.id === id && b.mod.data || await details(id, known);
   const files = m.files.filter((f) => !f.unsafe && (!f.old || f.id === fileID)), mine = installed(id);
@@ -551,7 +553,7 @@ export async function startInstall(id, fileID, known, which, again) {
   const folder = el("select", {}, names.sort((x, y) => (y === match) - (x === match) || x.localeCompare(y)).map((c) => el("option", { value: c }, c)));
   const on = el("input", { type: "checkbox", checked: b.enableNew });
   const fresh = el("div", { class: "form" }, el("label", {}, "Name", title), el("label", {}, "Character folder", folder), el("label", { class: "check" }, on, "Enable it right after installing"));
-  const kept = el("p", { class: "dim" }, "The old version and your changes to it are kept in Settings, Backups.");
+  const kept = el("p", { class: "dim" }, keptText());
   const radio = (group, value, checked, run, ...text) => el("label", { class: "choice" }, el("input", { type: "radio", name: group, value, checked, onchange: run }), el("span", {}, text));
   const swap = () => { fresh.hidden = Boolean(replace); kept.hidden = !replace; };
   const body = el("div", {},
@@ -570,6 +572,7 @@ export async function startInstall(id, fileID, known, which, again) {
   const yes = again && files.length === 1 || await new Promise((done) => show(true, again ? "Reinstall " + old.name : m.name, body, (close) => [
     el("button", { onclick: () => close(false) }, "Cancel"), ok = el("button", { class: "main", autofocus: true, onclick: () => close(true) }, again ? "Reinstall" : "Install")], done));
   if (!yes) return;
+  if (again && files.length === 1 && state.noBackups && !(await ask("Reinstall " + old.name + "?", keptText(), "Reinstall"))) return;
   if (!replace && on.checked !== b.enableNew) { b.enableNew = on.checked; api("browse", { enableNew: b.enableNew }).catch(() => {}); }
   await api("install", { mod: id, files: [...pick].map((f) => f.id), name: title.value, category: folder.value, on: on.checked, replace, again: Boolean(again) });
   watch();

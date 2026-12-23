@@ -89,7 +89,21 @@ func (a *App) UseSet(id string) (*Used, error) {
 	if i < 0 {
 		return nil, errNoSet
 	}
-	return a.enableOnly(sets[i].Mods)
+	u, err := a.enableOnly(sets[i].Mods)
+	if err == nil {
+		err = a.FollowSet(id)
+	}
+	return u, err
+}
+
+// FollowSet notes which preset is in use, so that the app can tell what was changed since. It may be empty.
+func (a *App) FollowSet(id string) error {
+	set, err := a.Store.Settings()
+	if err != nil || set.CurrentSet == id {
+		return err
+	}
+	set.CurrentSet = id
+	return a.Store.SaveSettings(set)
 }
 
 // UseMods does the same with a list of keys.

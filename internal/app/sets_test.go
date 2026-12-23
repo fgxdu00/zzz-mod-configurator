@@ -416,3 +416,60 @@ func TestStartOver(t *testing.T) {
 		t.Errorf("%q, not %q", log, want)
 	}
 }
+
+func TestNoModBackups(t *testing.T) {
+	a, _, mods := shop(t)
+	r := InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "anna", On: true}
+	if d := finish(t, a, r); d.State != "done" {
+		t.Fatalf("%+v", d)
+	}
+	keeps := func() int {
+		es, _ := os.ReadDir(filepath.Join(a.Store.Dir, "kept"))
+		return len(es)
+	}
+	if err := a.BackUpMods(false); err != nil {
+		t.Fatal(err)
+	}
+	r.Replace, r.Again = "anna/Coat", true
+	if d := finish(t, a, r); d.State != "done" || d.Entry != "" || keeps() != 0 {
+		t.Errorf("%d are kept, %+v", keeps(), d)
+	}
+	if e, err := a.Remove("anna/Coat"); err != nil || e.ID != "" || keeps() != 0 {
+		t.Error(e, err, keeps())
+	}
+	if es, _ := os.ReadDir(filepath.Join(mods, "anna")); len(es) != 0 {
+		t.Error("something is left", es)
+	}
+	a.BackUpMods(true)
+	r.Replace, r.Again = "", false
+	finish(t, a, r)
+	if e, err := a.Remove("anna/Coat"); err != nil || e.ID == "" || keeps() != 1 || a.Undo(e.ID, false) != nil {
+		t.Error("not kept", e, err, keeps())
+	}
+}
+
+// A finished download is loaded in the game when the app's window is in front again.
+func TestReloadAfterDownload(t *testing.T) {
+	a, _, _ := shop(t)
+	os.MkdirAll(a.XXMI.Mods(), 0o755)
+	if err := a.SetFolder(a.XXMI.Mods()); err != nil {
+		t.Fatal(err)
+	}
+	var front atomic.Bool
+	var pressed atomic.Int32
+	a.game.look = func() xxmi.GameState { return xxmi.GameState{Running: true} }
+	a.game.press = func(f int) error {
+		if !front.Load() {
+			return xxmi.ErrNotInFront
+		}
+		pressed.Add(int32(f))
+		return nil
+	}
+	finish(t, a, InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "anna", On: true})
+	time.Sleep(settle + retry)
+	if pressed.Load() != 0 {
+		t.Error("pressed behind another window")
+	}
+	front.Store(true)
+	ready(t, "the reload", func() bool { return pressed.Load() == reloadKey })
+}

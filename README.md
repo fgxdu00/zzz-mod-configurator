@@ -41,7 +41,8 @@ This is a fan project. It is not connected to HoYoverse, GameBanana or the maker
   the ones you want. The old one is replaced, and Settings, Backups can bring it back.
 - **Remove** a mod, on its card, its page, in the right-click menu or in Browse. It leaves the mods folder; Settings, Backups can bring it back.
 - **Look closer** at a mod's pictures: zoom with the wheel, drag, fit, actual size, rotate, next and previous.
-- **Presets**: named choices of mods. Using one enables its mods and disables all others, with Undo. Switch on the Presets page or
+- **Presets**: named choices of mods. Using one enables its mods and disables all others, with Undo. If you switch mods while one is in use,
+  the app offers to save that in the preset or to put it back. Switch on the Presets page or
   at the top of the Mods page.
 - **Enable or disable** mods, with a switch on every mod, also in Browse.
 - **Bake**: locks the look you picked and switches the mod's hotkeys off. Works on many mods at once.

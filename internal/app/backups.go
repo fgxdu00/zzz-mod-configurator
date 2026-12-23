@@ -139,6 +139,18 @@ func (a *App) SetKeep(k Keep, try bool) (n int, size int64, err error) {
 	return len(list), total(list), a.forget(list)
 }
 
+// BackUpMods says if removed mods and old versions are kept.
+func (a *App) BackUpMods(on bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	set, err := a.Store.Settings()
+	if err != nil {
+		return err
+	}
+	set.NoModBackups = !on
+	return a.Store.SaveSettings(set)
+}
+
 // CleanBackups deletes what the settings do not keep.
 func (a *App) CleanBackups() error {
 	set, err := a.Store.Settings()

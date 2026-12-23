@@ -27,7 +27,7 @@ type game struct {
 const (
 	settle = 700 * time.Millisecond // several changes in a row are loaded together
 	retry  = 400 * time.Millisecond
-	giveUp = 10 * time.Minute
+	slower = 2 * time.Second // after the first minute
 )
 
 // changed notes that the game should load the mods again. It is called while a.mu is held.
@@ -39,13 +39,13 @@ func (a *App) changed() {
 	if g.timer != nil {
 		g.timer.Stop()
 	}
-	until := time.Now().Add(giveUp)
-	g.timer = time.AfterFunc(settle, func() { a.reload(until) })
+	since := time.Now()
+	g.timer = time.AfterFunc(settle, func() { a.reload(since) })
 }
 
 // reload presses the key as soon as it can reach the game: the app has to be the active window, and
-// the game must not be minimized.
-func (a *App) reload(until time.Time) {
+// the game must not be minimized. Until then it waits, as long as the game runs.
+func (a *App) reload(since time.Time) {
 	g := &a.game
 	set, err := a.Store.Settings()
 	state := g.look()
@@ -54,7 +54,7 @@ func (a *App) reload(until time.Time) {
 	if !g.waiting {
 		return
 	}
-	if err != nil || set.NoReload || !samePath(set.ModsDir, a.XXMI.Mods()) || !state.Running || g.old || time.Now().After(until) {
+	if err != nil || set.NoReload || !samePath(set.ModsDir, a.XXMI.Mods()) || !state.Running || g.old {
 		g.waiting = false
 		return
 	}
@@ -64,7 +64,11 @@ func (a *App) reload(until time.Time) {
 			return
 		}
 	}
-	g.timer = time.AfterFunc(retry, func() { a.reload(until) })
+	pause := retry
+	if time.Since(since) > time.Minute {
+		pause = slower
+	}
+	g.timer = time.AfterFunc(pause, func() { a.reload(since) })
 }
 
 // PressInGame loads the mods again or shows and hides them, on request.

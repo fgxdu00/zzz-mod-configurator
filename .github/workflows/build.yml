@@ -258,7 +258,10 @@ jobs:
           if ((Reloads) -ne $n + 2) { throw "the button did not load the mods again" }
           $all = @(Lines).Count
           Click "Show or hide all character mods in the game"; Start-Sleep 2
-          Lines | Select-Object -Skip $all -First 20
+          Click "Show or hide all character mods in the game"; Start-Sleep 2
+          $keys = @(Lines | Select-Object -Skip $all | Where-Object { $_ -like "*Override `$costume_mods*" }).Trim() -join "; "
+          Write-Host "::notice::show or hide, pressed twice: $keys"
+          if ($keys -notlike "*1.0 -> 0.0*0.0 -> 1.0*") { throw "the second press did not show the mods again: $keys" }
           $app.Refresh()
           if ($app.MainWindowTitle -ne "ZZZ Mod Configurator") { throw "the window kept the title '$($app.MainWindowTitle)'" }
           Write-Host "::notice::the game behind the app loaded a changed mod by itself"

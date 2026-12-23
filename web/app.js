@@ -38,9 +38,10 @@ export async function load() {
   const { version } = await api("version"); // first, so a change during loading is noticed later
   const [lib, set, favorites] = await Promise.all([api("library"), api("settings"), api("favorites")]);
   learnFavorites(favorites);
-  await learnSets();
   state.mods = lib.mods;
+  await learnSets();
   state.blur = set.settings.blurNsfw;
+  state.noBackups = Boolean(set.settings.noModBackups);
   applySettings(set.settings);
   state.sort = sorts[set.settings.sort] ? set.settings.sort : "character";
   state.reverse = Boolean(set.settings.reverse);
@@ -660,7 +661,7 @@ function renderMod() {
       }) }, "Open mod page") : null,
       isOwn(m) || hasUpdate(m) ? null : el("button", { title: again, onclick: guard(async () => { if (await leave()) await reinstall(m); }) }, "Reinstall"),
       isOwn(m) ? el("button", { title: "Replace it with a newer version from your own files", onclick: guard(async () => { if (await leave()) await addMod(m); }) }, "Add newer version") : null,
-      el("button", { class: "remove", title: "Take this mod out of the mods folder. You can bring it back in Settings, Backups.", onclick: guard(async () => {
+      el("button", { class: "remove", title: removeHint(), onclick: guard(async () => {
         if (!(await leave())) return;
         state.edits = {};
         state.hide = null;
@@ -866,12 +867,15 @@ export async function reload() {
   main.scrollTop = y;
 }
 
+export const removeHint = () => (state.noBackups ? "Delete this mod for good" : "Take this mod out of the mods folder. You can bring it back in Settings, Backups.");
 export const binButton = (name, run) => el("button", {
-  class: "bin", title: "Remove. You can bring it back in Settings, Backups.", "aria-label": "Remove " + name, onclick: guard(run),
+  class: "bin", title: removeHint(), "aria-label": "Remove " + name, onclick: guard(run),
 }, icon("bin"));
 
-// Takes mods out of the mods folder. They are kept, so this needs no question, only a way back.
+// Takes mods out of the mods folder. If they are kept, this needs no question, only a way back.
 export async function removeMods(mods) {
+  if (state.noBackups && !(await ask(mods.length === 1 ? "Delete this mod?" : "Delete " + mods.length + " mods?",
+    (mods.length === 1 ? "\u201c" + mods[0].name + "\u201d will" : "They will") + " be gone for good, because backups of mods are switched off.", "Delete"))) return false;
   const gone = [];
   let problem;
   for (const m of mods) try { gone.push(await api("remove", { mod: m.id })); } catch (e) { problem = e; }
@@ -879,7 +883,7 @@ export async function removeMods(mods) {
   refreshBadges();
   if (state.view === "mods" && !state.mod) state.refill(); else renderPane();
   if (problem) throw problem;
-  toast((mods.length === 1 ? mods[0].name + " is" : mods.length + " mods are") + " removed." + (mods.some((m) => m.active) ? inGame() : ""), {
+  toast((mods.length === 1 ? mods[0].name + " is" : mods.length + " mods are") + (gone.every((e) => e.id) ? " removed." : " deleted.") + (mods.some((m) => m.active) ? inGame() : ""), !gone.every((e) => e.id) ? null : {
     label: "Undo", run: guard(async () => {
       try { for (const e of gone) await api("undo", { id: e.id }); } finally {
         await load();

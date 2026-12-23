@@ -692,6 +692,9 @@ func (a *App) place(ctx context.Context, d *Download, tmp string, finish func(ol
 	if err := a.swap(e, tmp); err != nil {
 		return err
 	}
+	if old != nil {
+		a.dropIfOff(e)
+	}
 	set(func() { d.Key, d.Name, d.Category, d.On, d.Entry = library.ModKey(swap.In), name, category, on, e.ID })
 	if on {
 		a.changed()
@@ -783,7 +786,21 @@ func (a *App) Remove(id string) (*store.Entry, error) {
 	if m.Active {
 		a.changed()
 	}
+	a.dropIfOff(e)
 	return e, a.scan()
+}
+
+// dropIfOff deletes the folder that went out if the user wants no backups of mods. It goes out as a
+// whole first, so a folder that is in use is never half deleted. The entry loses its ID when it is gone.
+func (a *App) dropIfOff(e *store.Entry) {
+	set, err := a.Store.Settings()
+	if err != nil || !set.NoModBackups {
+		return
+	}
+	kept := filepath.Join(a.Store.Dir, filepath.FromSlash(e.Swap.Kept))
+	if a.forget([]Backup{{ID: e.ID, kept: kept}}) == nil { // else it stays on the list of backups
+		e.ID = ""
+	}
 }
 
 // undoSwap takes the mod that came in out again, keeps it, and brings back the one that went out.

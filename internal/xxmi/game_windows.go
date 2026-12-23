@@ -63,6 +63,9 @@ type keyInput struct {
 	_    [8]byte
 }
 
+// seen is long enough for the loader, which looks once per picture. A game in the background can be slow.
+const seen = 250 * time.Millisecond
+
 var pressing sync.Mutex
 
 // Press presses a function key, 1 to 12, so that the mod loader in the game sees it. The game stays
@@ -90,6 +93,9 @@ func Press(f int) error {
 		return err
 	}
 	defer setWindowText.Call(uintptr(w), uintptr(unsafe.Pointer(&title[0])))
+	// The loader only looks at the keys while the title is there. It has to see the key up before and
+	// after, or it takes the next press for the same one and does nothing.
+	time.Sleep(seen)
 	k := keyInput{kind: 1, vk: uint16(windows.VK_F1 + f - 1), scan: uint16(0x3B + f - 1)}
 	if f > 10 {
 		k.scan = uint16(0x57 + f - 11)
@@ -103,9 +109,13 @@ func Press(f int) error {
 	if err := send(); err != nil {
 		return err
 	}
-	time.Sleep(250 * time.Millisecond) // the loader looks once per picture, and a game in the background can be slow
-	k.flag = 2                         // up
-	return send()
+	time.Sleep(seen)
+	k.flag = 2 // up
+	if err := send(); err != nil {
+		return err
+	}
+	time.Sleep(seen)
+	return nil
 }
 
 // Drives lists the disks that are built in.

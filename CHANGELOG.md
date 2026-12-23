@@ -2,6 +2,13 @@
 
 The text under a version becomes the text of its release, and the app shows it in Settings, Updates.
 
+## 2.7.2
+
+- **Show or hide mods** (F6) works both ways again: a second press brings them back
+- A mod that finished downloading while another window was in front is loaded in the game as soon as you open the app's window again, no matter how long it took
+- **Backups of mods can be switched off** in Settings, Backups. Removed mods and old versions are then deleted for good
+- **Presets follow your changes**: switch mods while a preset is in use, and the app offers to save that in the preset or to put it back
+
 ## 2.7.1
 
 - **Updates run by themselves from start to finish**: the app finds a new version, shows what is new, downloads and installs it, and opens again

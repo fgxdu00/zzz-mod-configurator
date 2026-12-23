@@ -1,7 +1,7 @@
 // Adds mods from the user's own files: an archive, a folder or loose files, picked or dropped.
 import { api, dialog, el, icon, mentioned } from "./ui.js";
 import { guard, leave, show, state } from "./app.js";
-import { enableNew, folderNames, size, watch } from "./browse.js";
+import { enableNew, folderNames, keptText, size, watch } from "./browse.js";
 
 const archive = /\.(zip|7z|rar|tar|tgz|tar\.(gz|bz2|xz))$/i, image = /\.(jpe?g|png|webp|gif)$/i;
 
@@ -98,7 +98,7 @@ async function form(item, old, count) {
     swap();
   };
   const fresh = el("div", { class: "form" }, el("label", {}, "Name", title), el("label", { class: "check" }, on, "Enable it right after adding"));
-  const kept = el("p", { class: "dim" }, "The old version and your changes to it are kept in Settings, Backups.");
+  const kept = el("p", { class: "dim" }, keptText());
   const swap = () => { fresh.hidden = Boolean(replace.value); kept.hidden = !replace.value; };
   const shot = el("button", { type: "button", onclick: () => pick({ accept: "image/*" }, ([f]) => { if (!image.test(f.name)) throw new Error("That is not a picture the app knows (jpg, png, webp or gif)."); picture = f; shot.textContent = f.name; }) }, "Choose picture");
   const bar = el("progress", { max: 1, value: 0, hidden: true, "aria-label": "Copying" });

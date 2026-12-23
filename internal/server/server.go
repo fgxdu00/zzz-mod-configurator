@@ -236,8 +236,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/game", post(func(in struct{ Reload bool }) (any, error) { return none{}, a.PressInGame(in.Reload) }))
 	mux.HandleFunc("GET /api/sets", func(w http.ResponseWriter, r *http.Request) {
 		v, err := a.Store.Sets()
-		reply(w, v, err)
+		set, e := a.Store.Settings()
+		reply(w, map[string]any{"sets": v, "current": set.CurrentSet}, errors.Join(err, e))
 	})
+	mux.HandleFunc("POST /api/sets/current", post(func(in struct{ ID string }) (any, error) { return none{}, a.FollowSet(in.ID) }))
 	mux.HandleFunc("POST /api/sets/save", post(func(in struct {
 		ID, Name string
 		Mods     []string
@@ -487,6 +489,7 @@ func (s *Server) browse(mux *http.ServeMux) {
 		n, size, err := a.SetKeep(in.Keep, in.Try)
 		return map[string]any{"count": n, "size": size}, err
 	}))
+	mux.HandleFunc("POST /api/backups/auto", post(func(in struct{ On bool }) (any, error) { return none{}, a.BackUpMods(in.On) }))
 	mux.HandleFunc("POST /api/backups/delete", post(func(in struct{ IDs []string }) (any, error) { return none{}, a.DeleteBackups(in.IDs) }))
 	mux.HandleFunc("POST /api/remove", post(func(in struct{ Mod string }) (any, error) { return a.Remove(in.Mod) }))
 	mux.HandleFunc("POST /api/install", post(func(in app.InstallRequest) (any, error) { return a.Install(in) }))

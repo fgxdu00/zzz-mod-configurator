@@ -31,9 +31,11 @@ type Settings struct {
 	NoVisits   bool   `json:"noVisits,omitempty"`  // no browsing history
 
 	// How long backups stay. Zero is for good.
-	KeepMods    int `json:"keepMods,omitempty"`    // days, for whole mods
-	KeepConfigs int `json:"keepConfigs,omitempty"` // days, for configs
-	KeepGB      int `json:"keepGB,omitempty"`      // for whole mods
+	KeepMods     int    `json:"keepMods,omitempty"`     // days, for whole mods
+	KeepConfigs  int    `json:"keepConfigs,omitempty"`  // days, for configs
+	NoModBackups bool   `json:"noModBackups,omitempty"` // removed mods and old versions are deleted right away
+	CurrentSet   string `json:"currentSet,omitempty"`   // the preset that is in use, also after changes
+	KeepGB       int    `json:"keepGB,omitempty"`       // for whole mods
 
 	Updates    string `json:"updates,omitempty"`    // of this app: "" installs them, "tell" only tells, "off" does not look
 	Last       string `json:"last,omitempty"`       // the version that ran the last time

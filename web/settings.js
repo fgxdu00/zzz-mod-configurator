@@ -146,8 +146,10 @@ async function backups() {
     list.length ? "" : el("p", { class: "empty" }, "No backups yet. They are made by themselves when you change, update or remove a mod."));
   fill();
   return [
+    part("Automatic backups", tick("Back up mods that are removed or replaced", !settings.noModBackups, async (on) => { await api("backups/auto", { on }); state.noBackups = !on; }),
+      el("p", { class: "dim" }, "If this is off, a mod you remove is deleted for good, and so is the old version when you update or reinstall one. The app asks first. Backups that are there already stay until you delete them.")),
     part("How long to keep backups",
-      el("p", { class: "dim" }, "Before a mod is changed, updated or removed, the app saves the old version, so you can undo it."),
+      el("p", { class: "dim" }, "The small files for undoing changes to a mod\u2019s settings, such as baking and hotkeys, are always saved."),
       choice("Removed mods and old versions", "modDays", times), choice("Most space for those, oldest go first", "maxGB", sizes), choice("Changes to a mod\u2019s settings, such as baking and hotkeys", "configDays", times),
       el("p", { class: "dim" }, "Older ones are deleted when the app starts. Backups from the last 24 hours always stay, so Undo works.")),
     part("Space used", el("p", {}, mods.length + (mods.length === 1 ? " mod, " : " mods, ") + size(sum(mods)) + " and " + configs.length + (configs.length === 1 ? " change" : " changes") + " to settings, " + size(sum(configs))),

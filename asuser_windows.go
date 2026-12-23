@@ -92,7 +92,7 @@ func asUser(args ...string) (windows.ProcessInformation, error) {
 	defer t.Close()
 	start := windows.StartupInfo{}
 	start.Cb = uint32(unsafe.Sizeof(start))
-	r, _, err := createWithToken.Call(uintptr(t), 0, 0, uintptr(unsafe.Pointer(cmd)), windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT, 0, 0, uintptr(unsafe.Pointer(&start)), uintptr(unsafe.Pointer(&p)))
+	r, _, err := createWithToken.Call(uintptr(t), 1, 0, uintptr(unsafe.Pointer(cmd)), windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT, 0, 0, uintptr(unsafe.Pointer(&start)), uintptr(unsafe.Pointer(&p)))
 	if r == 0 {
 		return p, err
 	}

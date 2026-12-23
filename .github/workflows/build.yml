@@ -18,13 +18,13 @@ jobs:
           net user probe $env:PROBE /add | Out-Null
           $d = "$env:RUNNER_TEMP\d"; New-Item -ItemType Directory $d | Out-Null; icacls $d /grant "Everyone:(OI)(CI)F" | Out-Null; icacls "$pwd" /grant "Everyone:(OI)(CI)RX" | Out-Null
           $p = Start-Process .\z.exe -ArgumentList "-data", $d -PassThru
-          Start-Sleep 25
+          Start-Sleep 45
           $all = @(Get-Process z)
           $l = @($all | ForEach-Object { "$(.\level.exe $_.Id) '$($_.MainWindowTitle)'" }) -join " / "
           Write-Host "##[notice]standard user => $l | $(Get-Content "$d\window.log" -ErrorAction SilentlyContinue)"
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
           $w = $all | Where-Object MainWindowHandle | Select-Object -First 1
-          $win = [System.Windows.Automation.AutomationElement]::FromHandle($w.MainWindowHandle)
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object | ForEach-Object Count; $win = [System.Windows.Automation.AutomationElement]::FromHandle($w.MainWindowHandle)
           $names = @($win.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) | Select-Object -First 12
           Write-Host "##[notice]page: $($names -join ', ')"
           Stop-Process $p; Start-Sleep 3

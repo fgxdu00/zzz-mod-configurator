@@ -39,7 +39,7 @@ jobs:
           # An administrator's app has its window in a second process with normal rights.
           function State { Get-CimInstance Win32_Process -Filter "name like 'ZZZ Mod%' or name = 'WerFault.exe'" | ForEach-Object { $x = Get-Process -Id $_.ProcessId; "$($_.Name) $($_.ProcessId) from $($_.ParentProcessId), $($_.CreationDate.ToString('mm:ss')), window $($x.MainWindowHandle) '$($x.MainWindowTitle)': $($_.CommandLine)" }; Get-Date -Format "mm:ss" }
           State
-          for ($i = 0; $i -lt 40 -and -not ($w = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object MainWindowHandle)[0]); $i++) { Start-Sleep 1 }
+          for ($i = 0; $i -lt 40 -and -not ($w = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })[0]); $i++) { Start-Sleep 1 }
           "Waited $i s more"; State
           "Window: $($w.MainWindowTitle)"
           Get-Content "$env:RUNNER_TEMP\data\window.log" -ErrorAction SilentlyContinue
@@ -104,19 +104,19 @@ jobs:
           $go.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
           if (-not $p.WaitForExit(20000)) { throw "the old version did not close" }
           Start-Sleep 15
-          $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object MainWindowHandle)
+          $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
           State
           if ($q.Count -ne 1) { throw "$($q.Count) copies are running after the update" }
           if ($q[0].MainWindowTitle -ne "ZZZ Mod Configurator") { throw "the new version has no window: '$($q[0].MainWindowTitle)'" }
           if ((Get-FileHash $exe).Hash -ne $new -or $new -eq $was) { throw "the app file was not replaced" }
           if (Get-ChildItem "dist\data\update") { throw "files are left in the update folder" }
           # One that arrives while the app is closed is taken at the next start.
-          Get-Process "ZZZ Mod Configurator" | Where-Object { -not $_.MainWindowHandle } | Stop-Process; Start-Sleep 4
+          Get-Process "ZZZ Mod Configurator" | Where-Object { $_.MainWindowHandle -eq 0 } | Stop-Process; Start-Sleep 4
           if (Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue) { throw "the window stays without the app" }
           go build -trimpath -ldflags "-s -w -H windowsgui" -o "dist\data\update\ZZZ Mod Configurator.exe" .
           $p = Start-Process $exe -ArgumentList "-mods", "`"$mods`"", "-data", "`"$env:RUNNER_TEMP\data`"" -PassThru
           Start-Sleep 15
-          $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object MainWindowHandle)
+          $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
           if ($q.Count -ne 1 -or -not $q[0].MainWindowHandle) { throw "the update at the start did not open a window" }
           if ((Get-FileHash $exe).Hash -eq $new) { throw "the update at the start was not taken" }
           # Closing the window ends the app.
@@ -151,7 +151,7 @@ jobs:
           function Running {
             foreach ($try in 1..30) {
               Start-Sleep 1
-              $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object MainWindowHandle)
+              $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
               if ($q.Count -eq 1 -and $q[0].MainWindowTitle -eq "ZZZ Mod Configurator") { return $q[0] }
             }
             throw "$($q.Count) copies are running, none with a window"
@@ -240,7 +240,7 @@ jobs:
           Stop-Process $app; Start-Sleep 8
           Get-ChildItem $game -Filter *.txt | ForEach-Object { "$($_.Name): $(Get-Content $_)" }
           $app = Start-Process "dist\ZZZ Mod Configurator.exe" -ArgumentList "-data", "`"$t\app\data`"" -PassThru
-          Start-Sleep 12; $face = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object MainWindowHandle)[0]
+          Start-Sleep 12; $face = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })[0]
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
           Add-Type -Name Front -Namespace Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();'
           $win = [System.Windows.Automation.AutomationElement]::FromHandle($face.MainWindowHandle)

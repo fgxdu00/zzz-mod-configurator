@@ -54,17 +54,23 @@ type Download struct {
 	Size     int64    `json:"size"`    // of all its files
 	Written  int64    `json:"written"` // to the disk, unpacked files included
 	Told     bool     `json:"told"`    // the user knows that it is done
+	Quiet    int      `json:"quiet"`   // seconds without data while it downloads
+	Retry    int      `json:"retry"`   // seconds until the next try, while it waits for the server
 
 	want   InstallRequest
 	stop   context.CancelFunc
-	paused bool // the user wants it to pause
+	paused bool          // the user wants it to pause
+	moved  time.Time     // the last data
+	next   time.Time     // the next try
+	wake   chan struct{} // closed to try right now
 }
 
 type queue struct {
-	mu    sync.Mutex
-	next  int
-	list  []*Download
-	slots chan struct{}
+	mu     sync.Mutex
+	next   int
+	list   []*Download
+	slots  chan struct{}
+	breaks []time.Duration // before each new try, when GameBanana does not answer
 
 	closing bool           // the app is about to end, and the downloads go on next time
 	active  sync.WaitGroup // installs from GameBanana that are not at rest
@@ -79,7 +85,14 @@ func (a *App) Downloads() []Download {
 	defer a.queue.mu.Unlock()
 	out := []Download{}
 	for _, d := range a.queue.list {
-		out = append(out, *d)
+		c := *d
+		if d.State == "downloading" && !d.moved.IsZero() {
+			c.Quiet = int(time.Since(d.moved).Seconds())
+		}
+		if d.State == "waiting" && !d.next.IsZero() {
+			c.Retry = max(1, int(time.Until(d.next).Seconds()+0.5))
+		}
+		out = append(out, c)
 	}
 	return out
 }
@@ -262,9 +275,9 @@ func (a *App) Drop(id int) {
 		a.queue.list = slices.DeleteFunc(a.queue.list, func(d *Download) bool {
 			if d.ID == id {
 				d.stop()
-				if d.State == "paused" {
+				if d.State == "paused" || !d.next.IsZero() {
 					for _, f := range d.want.Files {
-						os.Remove(a.partFile(f))
+						gamebanana.Discard(a.partFile(f))
 					}
 				}
 				d.paused = false
@@ -277,13 +290,22 @@ func (a *App) Drop(id int) {
 
 func (a *App) Retry(id int) (*Download, error) {
 	var r *InstallRequest
+	var now *Download // it waits for its next try anyway
 	a.queue.change(func() {
 		for _, d := range a.queue.list {
 			if d.ID == id && d.State == "failed" {
 				r = &d.want
 			}
+			if d.ID == id && d.wake != nil {
+				close(d.wake)
+				c := *d
+				d.wake, now = nil, &c
+			}
 		}
 	})
+	if now != nil {
+		return now, nil
+	}
 	if r == nil {
 		return nil, errors.New("that install is not on the list any more")
 	}
@@ -304,14 +326,30 @@ func (a *App) run(ctx context.Context, d *Download, work func(set func(func())) 
 			d.State = "paused"
 		}
 	}
-	select {
-	case a.queue.slots <- struct{}{}:
-		defer func() { <-a.queue.slots }()
-	case <-ctx.Done():
-		set(rest)
-		return
+	var err error
+	for try := 0; ; try++ {
+		select {
+		case a.queue.slots <- struct{}{}:
+		case <-ctx.Done():
+			set(rest)
+			return
+		}
+		err = work(set)
+		<-a.queue.slots
+		// GameBanana has breaks. Others get their turn while this one waits.
+		if d.Mod < 0 || ctx.Err() != nil || try >= len(a.queue.breaks) || !gamebanana.Passing(err) {
+			break
+		}
+		wake := make(chan struct{})
+		set(func() { d.State, d.next, d.wake = "waiting", time.Now().Add(a.queue.breaks[try]), wake })
+		select {
+		case <-time.After(a.queue.breaks[try]):
+		case <-wake:
+			try = -1
+		case <-ctx.Done():
+		}
+		set(func() { d.next, d.wake = time.Time{}, nil })
 	}
-	err := work(set)
 	set(func() {
 		if err != nil && ctx.Err() != nil && (d.paused || a.queue.closing) {
 			rest()
@@ -324,7 +362,7 @@ func (a *App) run(ctx context.Context, d *Download, work func(set func(func())) 
 }
 
 func (a *App) install(ctx context.Context, d *Download, set func(func())) error {
-	set(func() { d.State = "downloading" })
+	set(func() { d.State, d.moved = "downloading", time.Now() })
 	mod, err := a.GB.Mod(ctx, d.want.Mod, true)
 	if err != nil {
 		return err
@@ -353,10 +391,8 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 	for _, f := range files {
 		// The part of a broken download stays for the next try.
 		p := a.partFile(f.ID)
-		last := int64(0)
-		if i, err := os.Stat(p); err == nil {
-			last = i.Size()
-		}
+		last := gamebanana.Have(f, p)
+		set(func() { d.Got, d.Total, d.Written, d.moved = before+last, total, before+last, time.Now() })
 		archives = append(archives, unpack.Archive{Path: p, Name: strings.TrimSuffix(f.Name, filepath.Ext(f.Name))})
 		err := a.GB.Download(ctx, f, p, opts.DownloadConnections(), func(got, all int64) {
 			set(func() {
@@ -364,7 +400,7 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 					a.meter.net.Add(n)
 					a.meter.disk.Add(n)
 				}
-				last = got
+				last, d.moved = got, time.Now()
 				d.Got, d.Total, d.Written = before+got, max(total, before+all), before+got
 			})
 		})
@@ -420,7 +456,7 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 
 func remove(list []unpack.Archive) {
 	for _, a := range list {
-		os.Remove(a.Path)
+		gamebanana.Discard(a.Path)
 	}
 }
 
@@ -742,8 +778,15 @@ func (a *App) Recover() {
 	defer a.mu.Unlock()
 	work := filepath.Join(a.Store.Dir, "downloads")
 	es, _ := os.ReadDir(work)
+	wanted := map[string]bool{} // by downloads that go on
+	list, _ := a.Store.Queue()
+	for _, w := range list {
+		for _, f := range w.Files {
+			wanted[strconv.Itoa(f)] = true
+		}
+	}
 	for _, e := range es {
-		if i, err := e.Info(); err == nil && (e.IsDir() || strings.HasSuffix(e.Name(), ".parts") || time.Since(i.ModTime()) > 3*24*time.Hour) {
+		if i, err := e.Info(); err == nil && (e.IsDir() || time.Since(i.ModTime()) > 3*24*time.Hour && !wanted[strings.SplitN(e.Name(), ".", 2)[0]]) {
 			os.RemoveAll(filepath.Join(work, e.Name()))
 		}
 	}

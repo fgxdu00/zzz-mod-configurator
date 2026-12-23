@@ -21,7 +21,7 @@ function row(d) {
     d.state === "done" ? ["Open folder", false, guard(() => api("open", { mod: d.key }))] : null].filter(Boolean)]);
   more.firstChild.setAttribute("aria-label", "More about " + d.name);
   const busy = d.state !== "done" && d.state !== "failed";
-  return el("div", { class: "issue load", "data-id": d.id, "data-state": d.state, "data-p": d.picture || "" },
+  return el("div", { class: "issue load", "data-id": d.id, "data-state": d.state, "data-r": d.retry ? "1" : "", "data-p": d.picture || "" },
     el("div", { class: "shotbox" }, d.picture ? el("img", { src: d.picture, alt: "", class: d.adult && state.blur ? "blur" : null }) : null),
     el("div", { class: "about" }, el("h3", {}, d.name),
       busy ? el("progress", { max: 1, "aria-label": d.name }) : null,
@@ -29,7 +29,7 @@ function row(d) {
       busy ? el("p", { class: "dim facts" }, el("span", {}, icon("download"), el("span", { "data-t": "got" })), el("span", {}, icon("disk"), el("span", { "data-t": "written" }))) : null),
     el("div", { class: "keys" },
       d.state === "paused" ? button("play", "Resume", act("resume", d.id)) : d.mod > 0 && (d.state === "downloading" || d.state === "waiting") ? button("pause", "Pause", act("pause", d.id)) : null,
-      d.state === "failed" && d.mod > 0 ? el("button", { onclick: guard(async () => { await retry(d.id); tick(); }) }, "Try again") : null,
+      (d.state === "failed" || d.retry) && d.mod > 0 ? el("button", { onclick: guard(async () => { await retry(d.id); tick(); }) }, "Try again") : null,
       d.state === "done" ? el("button", { onclick: guard(() => showInstalled(d.key)) }, "Show") : null,
       button("off", busy ? "Cancel" : "Take off the list", guard(async () => { await drop(d.id); tick(); })),
       d.mod > 0 || d.state === "done" ? more : null));
@@ -37,9 +37,9 @@ function row(d) {
 
 function write(n, d) {
   const put = (k, text) => { const t = n.querySelector("[data-t=" + k + "]"); if (t && t.textContent !== text) t.textContent = text; };
-  const all = d.total || d.size, part = d.state === "unpacking" ? 0 : d.got / all, by = d.state === "downloading" ? rate(d) : 0;
+  const all = d.total || d.size, part = d.state === "unpacking" ? 0 : d.got / all, by = d.state === "downloading" ? rate(d) : 0, still = d.state === "downloading" && d.quiet >= 5;
   put("now", d.state === "failed" ? d.error[0].toUpperCase() + d.error.slice(1) + "." : d.state === "done" ? (d.again ? "Reinstalled" : d.update ? "Updated" : d.mod < 0 ? "Added" : "Installed") + (d.on ? " and enabled" : " and disabled") + (d.size ? ", " + size(d.size) : "")
-    : [names[d.state], all && d.state !== "unpacking" ? Math.floor(part * 100) + "%" : "", by ? speed(by) : "", by ? left((d.total - d.got) / by) : ""].filter(Boolean).join("  \u00b7  "));
+    : [d.retry ? "GameBanana\u2019s server is not answering. Next try in " + left(d.retry).replace(" left", "") : still ? "Waiting for GameBanana\u2019s server" : names[d.state], all && d.state !== "unpacking" ? Math.floor(part * 100) + "%" : "", by ? speed(by) : "", by ? left((d.total - d.got) / by) : ""].filter(Boolean).join("  \u00b7  "));
   put("got", "Downloaded " + (d.state === "unpacking" ? size(d.size) : (d.got ? size(d.got) : "0")) + (all && d.state !== "unpacking" ? " of " + size(all) : ""));
   put("written", "Written " + (d.written ? size(d.written) : "0"));
   const bar = n.querySelector("progress");
@@ -73,7 +73,7 @@ export async function renderDownloads() {
     list.forEach((d, i) => {
       let n = have.get(String(d.id));
       have.delete(String(d.id));
-      if (!n || n.dataset.state !== d.state || n.dataset.p !== (d.picture || "")) { const fresh = row(d); if (n) n.replaceWith(fresh); n = fresh; }
+      if (!n || n.dataset.state !== d.state || n.dataset.r !== (d.retry ? "1" : "") || n.dataset.p !== (d.picture || "")) { const fresh = row(d); if (n) n.replaceWith(fresh); n = fresh; }
       write(n, d);
       if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null);
     });

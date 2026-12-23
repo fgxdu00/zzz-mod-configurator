@@ -22,8 +22,9 @@ This is a fan project. It is not connected to HoYoverse, GameBanana or the maker
   Filter by kind (skins, UI, other), character, adult mods, and mods you do not have yet.
 - **Downloads**: everything that is loading, waiting or finished, with progress, time left, speed over the last minute and room on
   the disks. Pause, resume, cancel or try again; downloads that were not finished go on at the next start.
-- **Fast download**: loads each file over several connections, because GameBanana sends little per second over one. The Browse tab
-  of the settings has the switch and the number (1 to 8). If a server does not allow it, the app goes on with one connection.
+- **Fast download**: loads each file over several connections. GameBanana's servers differ a lot in speed, so every connection
+  asks for a server of its own, and slow ones are replaced. The Browse tab of the settings has the switch and the number (1 to 8).
+  If GameBanana does not answer, the app waits and tries again by itself for up to about 25 minutes, and what is loaded stays.
 - **Mod updates**: at every start the app looks at the GameBanana page of each installed mod and marks the ones with a
   newer version. **Check for updates** on the Mods page does it again. It only looks; press **Update** to install one.
   Mods that did not come from GameBanana are listed under **added by you** and are not looked up.

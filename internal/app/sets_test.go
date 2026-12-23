@@ -1,6 +1,8 @@
 package app
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -214,4 +216,33 @@ func TestTune(t *testing.T) {
 	if _, err := a.XXMI.Tune(true); err != nil || read(t, p) != "[Loader]\n[Rendering]\ncache_shaders = 1\n[System]\nadditional_foreground_window = "+xxmi.KeyTitle+"\n" {
 		t.Errorf("%v %q", err, read(t, p))
 	}
+}
+
+// GameBanana has breaks. A download waits for the end of one by itself, and others go on meanwhile.
+func TestBreaks(t *testing.T) {
+	a, s, _ := shop(t)
+	var down atomic.Bool
+	down.Store(true)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/files") && down.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		s.ServeHTTP(w, r)
+	}))
+	defer front.Close()
+	a.GB.Site, a.queue.breaks = front.URL, []time.Duration{time.Hour, time.Hour}
+	d, err := a.Install(InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "Anna"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready(t, "the wait", func() bool { x := a.Downloads()[0]; return x.State == "waiting" && x.Retry > 3000 })
+	if len(a.queue.slots) != 0 {
+		t.Error("it keeps others from loading")
+	}
+	down.Store(false)
+	if _, err := a.Retry(d.ID); err != nil {
+		t.Fatal(err)
+	}
+	ready(t, "the end", func() bool { return a.Downloads()[0].State == "done" })
 }

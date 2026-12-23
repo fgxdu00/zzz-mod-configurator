@@ -26,8 +26,16 @@ const (
 	fileTries = 6                // about 20 seconds
 )
 
+// Passing tells if an error is of the kind that goes away when one waits.
+func Passing(err error) bool {
+	return errors.Is(err, ErrFiles) || errors.Is(err, ErrBusy) || errors.Is(err, ErrOffline)
+}
+
 // trusted allows only the site itself, so a changed answer cannot send the app elsewhere.
 func (c *Client) trusted(address string) bool {
+	if c.trust != nil {
+		return c.trust(address)
+	}
 	u, err := url.Parse(address)
 	if err != nil {
 		return false
@@ -46,7 +54,7 @@ func (c *Client) Download(ctx context.Context, f File, path string, conns int, p
 	}
 	pause, idle := c.Pause, 0
 	for {
-		got := length(path)
+		got := Have(f, path)
 		err := c.try(ctx, f, path, conns, progress)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -57,7 +65,7 @@ func (c *Client) Download(ctx context.Context, f File, path string, conns int, p
 		if errors.Is(err, ErrChecksum) {
 			conns = 1 // the plain way, in case the parts did not fit together
 		}
-		if length(path) > got && !errors.Is(err, ErrChecksum) {
+		if Have(f, path) > got && !errors.Is(err, ErrChecksum) {
 			idle, pause = 0, c.Pause
 		} else if idle++; idle >= fileTries {
 			return err
@@ -79,7 +87,7 @@ func length(path string) int64 {
 
 // try returns nil when the file is complete and correct.
 func (c *Client) try(ctx context.Context, f File, path string, conns int, progress func(got, total int64)) error {
-	if conns = min(conns, MaxConnections); conns > 1 {
+	if conns = min(conns, MaxConnections); conns > 1 || readHoles(f, path) != nil {
 		if err := c.many(ctx, f, path, conns, progress); err != nil {
 			return err
 		}

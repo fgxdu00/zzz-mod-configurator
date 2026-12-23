@@ -46,8 +46,9 @@ type Client struct {
 	slots  chan struct{}
 	mu     sync.Mutex
 	cache  map[string]*answer
-	gone   map[int]bool // mods that no longer exist
-	paused time.Time    // the site asked us to wait until then
+	gone   map[int]bool              // mods that no longer exist
+	paused time.Time                 // the site asked us to wait until then
+	trust  func(address string) bool // for tests with several servers
 }
 
 type answer struct {

@@ -641,7 +641,7 @@ function draw(ds) {
   const box = $("#downloads"), have = new Map([...box.children].map((n) => [n.dataset.id, n]));
   box.hidden = !ds.length;
   for (const d of ds) {
-    const id = String(d.id), text = { waiting: "Waiting", unpacking: "Unpacking", paused: "Paused" + (d.total ? ", " + size(d.got) + " of " + size(d.total) : ""), failed: d.error, downloading: d.total ? size(d.got) + " of " + size(d.total) + speed(d) : "Starting" }[d.state];
+    const id = String(d.id), text = { waiting: d.retry ? "GameBanana is not answering. Next try in " + d.retry + " s" : "Waiting", unpacking: "Unpacking", paused: "Paused" + (d.total ? ", " + size(d.got) + " of " + size(d.total) : ""), failed: d.error, downloading: d.total ? size(d.got) + " of " + size(d.total) + (d.quiet >= 5 ? ", waiting for the server" : speed(d)) : "Starting" }[d.state];
     let n = have.get(id);
     have.delete(id);
     if (!n || n.dataset.state !== d.state) {

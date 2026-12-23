@@ -33,7 +33,7 @@ type App struct {
 }
 
 func New(s *store.Store) *App {
-	return &App{Store: s, XXMI: xxmi.At(home(s.Dir)), GB: gamebanana.New(), queue: queue{slots: make(chan struct{}, 2)},
+	return &App{Store: s, XXMI: xxmi.At(home(s.Dir)), GB: gamebanana.New(), queue: queue{slots: make(chan struct{}, 2), breaks: []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 5 * time.Minute, 10 * time.Minute}},
 		game: game{look: xxmi.Game, press: xxmi.Press}}
 }
 

@@ -88,7 +88,7 @@ func TestManyConnections(t *testing.T) {
 			if _, err := os.Stat(path + "s"); !os.IsNotExist(err) {
 				t.Error("the file with holes is left over")
 			}
-			if m := most.Load(); mode == "good" && (m < 2 || m > 4 || redirects.Load() != 1) || mode == "one" && (m != 1 || parts.Load() != 0) {
+			if m := most.Load(); mode == "good" && (m < 2 || m > 4) || mode == "one" && (m != 1 || parts.Load() != 0) {
 				t.Error("connections:", m, "parts:", parts.Load(), "redirects:", redirects.Load())
 			}
 		})
@@ -151,9 +151,87 @@ func TestManyConnectionsCancel(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
-	// What is left has no holes, so the next try can go on from there.
-	b, err := os.ReadFile(path)
-	if err != nil || len(b) == 0 || len(b) == len(data) || bytes.Count(b, []byte("x")) != len(b) {
-		t.Error(len(b), err)
+	f := File{URL: c.Site + "/dl/1", Size: int64(len(data))}
+	had := Have(f, path)
+	if had == 0 || had == f.Size {
+		t.Fatal("left:", had)
 	}
+	// The next try only loads what is missing, also with one connection.
+	n.Store(-1000)
+	first := int64(-1)
+	if err := c.Download(t.Context(), f, path, 1, func(got, _ int64) {
+		if first < 0 {
+			first = got
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); !bytes.Equal(b, data) || first <= had {
+		t.Error("started over:", had, first)
+	}
+	if es, _ := os.ReadDir(filepath.Dir(path)); len(es) != 1 {
+		t.Error("files are left over:", es)
+	}
+}
+
+// One of the servers is very slow and one says nothing at all. Connections move to the good one.
+func TestSlowServers(t *testing.T) {
+	data := make([]byte, 24<<20)
+	for i := range data {
+		data[i] = byte(i * i >> 7)
+	}
+	var asked atomic.Int32
+	slow := func(perSecond int) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			http.ServeContent(&dripping{w, r, perSecond}, r, "a.zip", time.Time{}, bytes.NewReader(data))
+		}
+	}
+	serve := func(h http.HandlerFunc) string {
+		s := httptest.NewServer(h)
+		t.Cleanup(s.Close)
+		return s.URL
+	}
+	servers := []string{serve(slow(20_000)), serve(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }), serve(slow(1_500_000))}
+	c := fake(t, nil)
+	files := serve(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, servers[int(asked.Add(1)-1)%3]+"/a.zip", http.StatusFound)
+	})
+	c.Site = serve(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, files+"/a.zip", http.StatusFound) })
+	c.trust = func(string) bool { return true }
+	sum := md5.Sum(data)
+	start, path := time.Now(), filepath.Join(t.TempDir(), "1.part")
+	if err := c.Download(t.Context(), File{URL: c.Site + "/dl/1", Size: int64(len(data)), MD5: hex.EncodeToString(sum[:])}, path, 6, func(int64, int64) {}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); !bytes.Equal(b, data) {
+		t.Error("wrong content")
+	}
+	t.Log("took", time.Since(start), "servers asked for", asked.Load())
+	if time.Since(start) > 40*time.Second {
+		t.Error("slow connections were not replaced")
+	}
+}
+
+// dripping sends so many bytes per second.
+type dripping struct {
+	http.ResponseWriter
+	r         *http.Request
+	perSecond int
+}
+
+func (d *dripping) Write(b []byte) (int, error) {
+	done := 0
+	for step := max(1, d.perSecond/20); done < len(b); {
+		n, err := d.ResponseWriter.Write(b[done:min(len(b), done+step)])
+		if done += n; err != nil {
+			return done, err
+		}
+		d.ResponseWriter.(http.Flusher).Flush()
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-d.r.Context().Done():
+			return done, d.r.Context().Err()
+		}
+	}
+	return done, nil
 }

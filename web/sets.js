@@ -47,7 +47,7 @@ export async function renderSets() {
             await api("sets/delete", { id: s.id });
             await render();
           }) }, icon("bin")))),
-      mods.length ? el("div", { class: "strip" }, mods.slice(0, 12).map((m) => el("span", { title: m.name }, picture(m))), mods.length > 12 ? el("span", { class: "dim more" }, "+" + (mods.length - 12)) : null) : null);
+      mods.length ? el("div", { class: "minis" }, mods.slice(0, 12).map((m) => el("span", { title: m.name }, picture(m))), mods.length > 12 ? el("span", { class: "dim more" }, "+" + (mods.length - 12)) : null) : null);
   };
   main.replaceChildren(el("div", { class: "page" }, el("div", { class: "head" }, el("h2", {}, "Presets"), el("span", { class: "grow" }),
     el("button", { class: "with main", onclick: guard(() => edit()) }, icon("plus"), "New preset")),

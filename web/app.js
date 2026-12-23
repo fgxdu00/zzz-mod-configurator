@@ -261,7 +261,15 @@ export function dropMenu(shape, before, title, groups, find) {
   const box2 = find ? el("input", { type: "search", placeholder: find, "aria-label": find, spellcheck: "false", oninput: (e) => narrow(e.target.value),
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); if (box2.value.trim()) list.querySelector("button:not([hidden])")?.click(); } } }) : null;
   const list = el("div", { class: "items", role: "menu", "aria-label": before + title, hidden: true }, box2, groups.map((g, i) => [i ? el("hr") : null, g.map(item)]));
-  const show = (on) => { list.hidden = !on; button.setAttribute("aria-expanded", String(on)); };
+  const show = (on) => {
+    list.hidden = !on;
+    button.setAttribute("aria-expanded", String(on));
+    // In a narrow window the list could stick out at the side.
+    list.style.transform = "";
+    if (!on) return;
+    const at = list.getBoundingClientRect(), room = main.getBoundingClientRect(), move = Math.max(room.left + 8 - at.left, Math.min(0, room.right - 8 - at.right));
+    if (move) list.style.transform = "translateX(" + move + "px)";
+  };
   const button = el("button", { "aria-haspopup": "menu", "aria-expanded": "false", onclick: () => { show(list.hidden); if (!list.hidden) { list.querySelector("[aria-checked=true]")?.focus(); if (box2) { box2.value = ""; narrow(""); box2.focus({ preventScroll: true }); } } } },
     shape ? icon(shape) : null, el("span", {}, el("span", { class: "dim" }, before), title));
   const box = el("div", { class: "menu", "data-menu": before.replace(/\W+/g, "").toLowerCase() }, button, list);

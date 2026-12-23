@@ -255,7 +255,12 @@ func (s *Server) routes() http.Handler {
 		return a.UseSet(in.ID)
 	}))
 	mux.HandleFunc("POST /api/play", post(func(in struct{ Update bool }) (any, error) { return none{}, a.Play(in.Update) }))
-	mux.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) { reply(w, s.Update.State(), nil) })
+	mux.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, struct {
+			update.State
+			Busy bool `json:"busy"`
+		}{s.Update.State(), a.Busy()}, nil)
+	})
 	// restart ends this version and starts the one that f put in its place.
 	restart := func(f func() error) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

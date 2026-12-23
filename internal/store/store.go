@@ -36,6 +36,7 @@ type Settings struct {
 	KeepGB      int `json:"keepGB,omitempty"`      // for whole mods
 
 	Updates    string `json:"updates,omitempty"`    // of this app: "" installs them, "tell" only tells, "off" does not look
+	Last       string `json:"last,omitempty"`       // the version that ran the last time
 	SkipUpdate string `json:"skipUpdate,omitempty"` // the user went back from this version
 
 	OneConnection bool `json:"oneConnection,omitempty"` // fast download is off

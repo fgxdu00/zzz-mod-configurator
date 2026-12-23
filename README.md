@@ -87,8 +87,8 @@ Two things are set in `d3dx.ini`, and both have a switch in Settings, Game:
 ## Update
 
 From version 2.7.0 on, the app updates itself. It looks at the [releases](https://github.com/fgxdu00/zzz-mod-configurator/releases)
-when it starts and every few hours, downloads a new version, checks it against the checksum that GitHub publishes, and shows **Restart to update**
-or takes it at the next start. It never replaces itself with an older version. **Settings, Updates** shows what is new, lets you choose
+when it starts and every few hours, shows what is new, downloads the new version, checks it against the checksum that GitHub publishes, installs it and opens again.
+It waits while mods are downloading, the game is running or something is not saved, and **Later** puts it off until the next start. It never replaces itself with an older version. **Settings, Updates** shows what is new, lets you choose
 **Only tell me** or **Don't look for them**, and can go back to the previous version. Your mods, settings and backups stay as they are.
 
 If you have an older version: get the new one from the latest release, close the app and replace its `ZZZ Mod Configurator.exe`. Keep the

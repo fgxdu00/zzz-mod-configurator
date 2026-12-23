@@ -168,13 +168,8 @@ func (a *App) Version() (string, error) {
 // Stop runs f when nothing is being saved or installed. If f succeeds, the app is about to
 // close, and no change can start any more.
 func (a *App) Stop(f func() error) error {
-	for _, d := range a.Downloads() {
-		if d.State != "failed" && d.State != "done" && d.State != "paused" {
-			return errors.New("a mod is being installed. Try again when it is ready")
-		}
-	}
-	if a.settingUp() {
-		return errors.New("the setup is still under way. Try again when it is done")
+	if err := a.atWork(); err != nil {
+		return err
 	}
 	a.mu.Lock()
 	err := f()
@@ -183,6 +178,22 @@ func (a *App) Stop(f func() error) error {
 	}
 	return err
 }
+
+func (a *App) atWork() error {
+	for _, d := range a.Downloads() {
+		if d.State != "failed" && d.State != "done" && d.State != "paused" {
+			return errors.New("a mod is being installed. Try again when it is ready")
+		}
+	}
+	if a.settingUp() {
+		return errors.New("the setup is still under way. Try again when it is done")
+	}
+	return nil
+}
+
+// Busy tells if a restart that nobody asked for would be in the way: also while the game runs, because
+// the new window would open in front of it.
+func (a *App) Busy() bool { return a.atWork() != nil || a.game.look().Running }
 
 func (a *App) Mod(id string) *library.Mod {
 	a.mu.Lock()

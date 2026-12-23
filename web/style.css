@@ -496,3 +496,8 @@ progress.disk.full::-webkit-progress-value { background: linear-gradient(90deg, 
 .notes ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 .notes h4 { margin: 6px 0 0; font-size: 14px; }
 .setting > progress { width: 100%; height: 6px; border-radius: 3px; }
+dialog.news { width: min(640px, 92vw); }
+dialog.news .update { display: grid; gap: 14px; }
+dialog.news footer { align-items: center; }
+dialog.news footer .grow { flex: 1; min-width: 0; display: grid; gap: 6px; }
+dialog.news footer progress { margin: 0; height: 6px; }

@@ -66,6 +66,7 @@ type State struct {
 	Got      int64     `json:"got"`
 	Total    int64     `json:"total"`
 	Error    string    `json:"error"`
+	Updated  bool      `json:"updated"` // this is the first start of this version
 }
 
 // Updater looks for releases and gets them.
@@ -76,7 +77,8 @@ type Updater struct {
 	Files string // what the address of a file has to start with
 	HTTP  *http.Client
 
-	work sync.Mutex // one check or download at a time
+	updated bool
+	work    sync.Mutex // one check or download at a time
 
 	mu       sync.Mutex
 	list     []Release
@@ -97,6 +99,11 @@ func New(p Place, st *store.Store, test string) *Updater {
 	u := &Updater{Place: p, Store: st, API: api, Files: Repo + "/releases/download/", HTTP: &http.Client{Transport: t}}
 	if test != "" {
 		u.API, u.Files = test, test+"/"
+	}
+	if set, err := st.Settings(); err == nil && set.Last != p.Version {
+		u.updated = Compare(p.Version, set.Last) > 0 && parse(set.Last) != nil
+		set.Last = p.Version
+		st.SaveSettings(set)
 	}
 	return u
 }
@@ -183,7 +190,7 @@ func (u *Updater) set(f func()) { u.mu.Lock(); defer u.mu.Unlock(); f() }
 // State tells how things are.
 func (u *Updater) State() State {
 	set, _ := u.Store.Settings()
-	s := State{Version: u.Version, Mode: set.Updates, Ready: u.Ready(), Previous: u.Previous(), News: []Release{}}
+	s := State{Version: u.Version, Mode: set.Updates, Ready: u.Ready(), Previous: u.Previous(), Updated: u.updated, News: []Release{}}
 	if s.Ready {
 		s.Waiting = fileVersion(u.new())
 	}

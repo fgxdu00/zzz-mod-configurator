@@ -4,7 +4,8 @@ import { renderHistory } from "./history.js";
 import { renderDownloads } from "./downloads.js";
 import { inGame, refreshLoader, startPlay } from "./play.js";
 import { learnSets, renderSets, setMenu } from "./sets.js";
-import { openSettings, renderSettings } from "./settings.js";
+import { renderSettings } from "./settings.js";
+import { startUpdates } from "./newversion.js";
 import { view } from "./viewer.js";
 import { addMod } from "./add.js";
 import { checkAtStart, checkButton, followMods, hasUpdate, isOwn, modID, newsButtons, wanted, update, updateButton, updateTag, versionNote } from "./updates.js";
@@ -82,24 +83,8 @@ async function sync() {
 setInterval(sync, 3000);
 addEventListener("focus", sync);
 
-/* ---------- a new version of the app ---------- */
-
-let news = {};
-export async function checkUpdate() {
-  try {
-    news = await api("update");
-    const b = $("#update"), tell = !news.ready && news.mode === "tell" && news.newest && !news.skipped;
-    b.hidden = !news.ready && !tell;
-    b.lastChild.textContent = tell ? "Update to " + news.newest : "Restart to update";
-    await refreshLoader();
-  } catch { /* the app is closing */ }
-}
 startPlay();
-checkUpdate();
-setInterval(checkUpdate, 5000);
-$("#update").addEventListener("click", guard(async () => {
-  if (!news.ready) await openSettings("updates"); else if (await leave()) await api("update", {});
-}));
+startUpdates();
 
 /* ---------- back and forward ---------- */
 

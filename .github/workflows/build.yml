@@ -159,8 +159,9 @@ jobs:
             $e = Find $name; $x = $null
             if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$x)) { $x.Invoke() } else { $e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
           }
-          Click "Restart to update"
-          if (-not $p.WaitForExit(20000)) { throw "the old version did not close" }
+          # Nobody touches anything: the app shows the changes, loads the version and starts it.
+          Find "Version 99.0.0 is available" | Out-Null; Find "*Test notes*" | Out-Null
+          if (-not $p.WaitForExit(60000)) { throw "the old version did not close" }
           Running | Out-Null
           if ((Version) -ne "99.0.0") { throw "the app is still $(Version)" }
           Click "Settings"; Click "Updates"; Find "ZZZ Mod Configurator 99.0.0" | Out-Null; Find "*Test notes*" | Out-Null

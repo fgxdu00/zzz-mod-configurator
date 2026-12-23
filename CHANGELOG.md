@@ -2,6 +2,12 @@
 
 The text under a version becomes the text of its release, and the app shows it in Settings, Updates.
 
+## 2.7.1
+
+- **Updates run by themselves from start to finish**: the app finds a new version, shows what is new, downloads and installs it, and opens again
+- With "Only tell me", one click on **Update now** does the same. **Later** puts it off until the next start
+- The app waits while mods are downloading, the game is running or something is not saved
+
 ## 2.7.0
 
 - **Updates**: the app now updates itself from GitHub. Settings, Updates shows what is new, lets you choose to only be told, and can go back to the previous version

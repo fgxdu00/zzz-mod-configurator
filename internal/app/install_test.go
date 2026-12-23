@@ -98,6 +98,7 @@ func shop(t *testing.T) (*App, *site, string) {
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	a := New(st)
+	t.Cleanup(a.Close) // it may still write its queue, and Windows cannot delete the folder then
 	a.GB.Site, a.GB.Pause, a.queue.breaks = srv.URL, time.Millisecond, nil
 	if err := a.SetFolder(mods); err != nil {
 		t.Fatal(err)

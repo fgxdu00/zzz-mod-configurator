@@ -137,7 +137,7 @@ function action(c, extra = "") {
   const s = standing(c), text = { busy: busy.get(c.id) ? "Updating\u2026" : "Installing\u2026", update: "Update", installed: "Remove", "": "Install" }[s];
   return el("button", {
     class: (extra + (s === "installed" ? " remove" : extra ? " main" : "")).trim() || null, disabled: s === "busy", "aria-label": extra ? null : text + " " + c.name,
-    title: s === "installed" ? "Take this mod out of the mods folder. History can bring it back." : null,
+    title: s === "installed" ? "Take this mod out of the mods folder. You can bring it back in Settings, Backups." : null,
     onclick: guard(() => (s === "installed" ? removeInstalled(c) : startInstall(c.id, 0, c))),
   }, text);
 }
@@ -351,6 +351,7 @@ async function renderPage() {
       return;
     }
     if (b.mod !== page || state.view !== "browse") return;
+    api("visits", { mod: page.id }).catch(() => {});
   }
   const m = page.data;
   frame(m.name, el("div", { class: "content" }, gallery(m),
@@ -517,7 +518,7 @@ export async function startInstall(id, fileID, known, which, again) {
   const folder = el("select", {}, names.sort((x, y) => (y === match) - (x === match) || x.localeCompare(y)).map((c) => el("option", { value: c }, c)));
   const on = el("input", { type: "checkbox", checked: b.enableNew });
   const fresh = el("div", { class: "form" }, el("label", {}, "Name", title), el("label", {}, "Character folder", folder), el("label", { class: "check" }, on, "Enable it right after installing"));
-  const kept = el("p", { class: "dim" }, "The old version and your changes to it are kept. History brings them back.");
+  const kept = el("p", { class: "dim" }, "The old version and your changes to it are kept in Settings, Backups.");
   const radio = (group, value, checked, run, ...text) => el("label", { class: "choice" }, el("input", { type: "radio", name: group, value, checked, onchange: run }), el("span", {}, text));
   const swap = () => { fresh.hidden = Boolean(replace); kept.hidden = !replace; };
   const body = el("div", {},

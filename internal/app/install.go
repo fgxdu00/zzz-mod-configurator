@@ -212,7 +212,7 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 		return err
 	}
 	set(func() { d.LeftOut = res.LeftOut })
-	return a.place(ctx, d, tmp, func(old *library.Mod) error {
+	err = a.place(ctx, d, tmp, func(old *library.Mod) error {
 		oldDir := ""
 		if old != nil {
 			oldDir = old.Dir()
@@ -222,6 +222,16 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 		}
 		return writeMeta(tmp, oldDir, mod, d.want.Files, time.Now())
 	}, set)
+	if err == nil {
+		what := "installed"
+		if d.Again {
+			what = "reinstalled"
+		} else if d.Update {
+			what = "updated"
+		}
+		a.saw(visit(mod, what)) // the mod is installed, with or without this note
+	}
+	return err
 }
 
 func remove(list []unpack.Archive) {
@@ -357,21 +367,6 @@ func (a *App) Remove(id string) (*store.Entry, error) {
 		return nil, err
 	}
 	return e, a.scan()
-}
-
-// Kept returns how many removed mods and old versions there are, and their size.
-func (a *App) Kept() (n int, size int64) {
-	dir := filepath.Join(a.Store.Dir, "kept")
-	es, _ := os.ReadDir(dir)
-	filepath.WalkDir(dir, func(_ string, e fs.DirEntry, err error) error {
-		if err == nil && e.Type().IsRegular() {
-			if i, err := e.Info(); err == nil {
-				size += i.Size()
-			}
-		}
-		return nil
-	})
-	return len(es), size
 }
 
 // undoSwap takes the mod that came in out again, keeps it, and brings back the one that went out.

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/fgxdu00/zzz-mod-configurator/internal/app"
 	"github.com/fgxdu00/zzz-mod-configurator/internal/gamebanana"
@@ -145,7 +146,7 @@ func (s *Server) routes() http.Handler {
 		presets, err := a.Store.Presets()
 		backups := map[string][]string{}
 		for _, f := range m.Files {
-			if b := app.Backups(f); len(b) > 0 {
+			if b := app.OldBackups(f); len(b) > 0 {
 				backups[f.Rel] = b
 			}
 		}
@@ -184,8 +185,8 @@ func (s *Server) routes() http.Handler {
 		v, err := a.Conflicts()
 		reply(w, v, err)
 	})
-	mux.HandleFunc("GET /api/history", func(w http.ResponseWriter, r *http.Request) {
-		v, err := a.Store.History()
+	mux.HandleFunc("GET /api/backups", func(w http.ResponseWriter, r *http.Request) {
+		v, err := a.Backups()
 		reply(w, v, err)
 	})
 	mux.HandleFunc("GET /api/keys", func(w http.ResponseWriter, r *http.Request) {
@@ -297,6 +298,7 @@ func (s *Server) routes() http.Handler {
 		Sort      *string
 		HideAdult *bool
 		EnableNew *bool
+		NoVisits  *bool
 	}) (any, error) {
 		v, err := a.Store.Settings()
 		if err != nil {
@@ -310,6 +312,9 @@ func (s *Server) routes() http.Handler {
 		}
 		if in.EnableNew != nil {
 			v.EnableNew = *in.EnableNew
+		}
+		if in.NoVisits != nil {
+			v.NoVisits = *in.NoVisits
 		}
 		return none{}, a.Store.SaveSettings(v)
 	}))
@@ -375,10 +380,25 @@ func (s *Server) browse(mux *http.ServeMux) {
 	})
 	get("/api/downloads", func(*http.Request, func(string) int) (any, error) { return a.Downloads(), nil })
 
-	get("/api/kept", func(*http.Request, func(string) int) (any, error) {
-		n, size := a.Kept()
-		return map[string]any{"count": n, "size": size}, nil
-	})
+	get("/api/visits", func(*http.Request, func(string) int) (any, error) { return a.Store.Visits() })
+	mux.HandleFunc("POST /api/visits", post(func(in struct{ Mod int }) (any, error) { return none{}, a.Viewed(in.Mod) }))
+	mux.HandleFunc("POST /api/visits/forget", post(func(in struct {
+		Mod  int // 0 is all of them
+		What string
+		Time time.Time
+	}) (any, error) {
+		return none{}, a.Store.ForgetVisits(func(v store.Visit) bool {
+			return in.Mod == 0 || v.Mod == in.Mod && v.What == in.What && v.Time.Equal(in.Time)
+		})
+	}))
+	mux.HandleFunc("POST /api/backups/keep", post(func(in struct {
+		app.Keep
+		Try bool
+	}) (any, error) {
+		n, size, err := a.SetKeep(in.Keep, in.Try)
+		return map[string]any{"count": n, "size": size}, err
+	}))
+	mux.HandleFunc("POST /api/backups/delete", post(func(in struct{ IDs []string }) (any, error) { return none{}, a.DeleteBackups(in.IDs) }))
 	mux.HandleFunc("POST /api/remove", post(func(in struct{ Mod string }) (any, error) { return a.Remove(in.Mod) }))
 	mux.HandleFunc("POST /api/install", post(func(in app.InstallRequest) (any, error) { return a.Install(in) }))
 	mux.HandleFunc("POST /api/add/start", post(func(none) (any, error) {

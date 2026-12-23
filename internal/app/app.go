@@ -361,7 +361,7 @@ func (a *App) planFile(m *library.Mod, f *library.File, c ModChange, rec store.R
 	fp := &FilePlan{Mod: m.ID, Name: m.Name, File: f.Rel, Notes: []string{}, file: f, key: m.Key + "|" + strings.ToLower(f.Rel), before: before}
 	doc := ini.Parse(before)
 	if edit.From != "" {
-		if !slices.Contains(Backups(f), edit.From) {
+		if !slices.Contains(OldBackups(f), edit.From) {
 			return nil, fmt.Errorf("that backup does not exist")
 		}
 		if fp.after, err = os.ReadFile(filepath.Join(filepath.Dir(f.Path()), edit.From)); err != nil {
@@ -691,8 +691,8 @@ func (a *App) FreeKeys() []string {
 	return a.lib.Free(8)
 }
 
-// Backups lists older copies of a config that other tools left next to it.
-func Backups(f *library.File) []string {
+// OldBackups lists older copies of a config that other tools left next to it.
+func OldBackups(f *library.File) []string {
 	out := []string{}
 	base := strings.ToLower(filepath.Base(f.Path()))
 	es, _ := os.ReadDir(filepath.Dir(f.Path()))

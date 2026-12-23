@@ -1,5 +1,7 @@
-import { again, applySettings, closePage, findFor, openPage, paneItems, place as browsePlace, refreshBadges, reinstall, renderBrowse, restore, size, watch } from "./browse.js";
-import { loaderSettings, refreshLoader, startPlay } from "./play.js";
+import { again, applySettings, closePage, findFor, openPage, paneItems, place as browsePlace, refreshBadges, reinstall, renderBrowse, restore, watch } from "./browse.js";
+import { renderHistory } from "./history.js";
+import { refreshLoader, startPlay } from "./play.js";
+import { renderSettings } from "./settings.js";
 import { view } from "./viewer.js";
 import { addMod } from "./add.js";
 import { checkAtStart, checkButton, followMods, hasUpdate, isOwn, modID, newsButtons, wanted, update, updateButton, updateTag, versionNote } from "./updates.js";
@@ -436,7 +438,7 @@ function onOff(m, after) {
   }, el("span", { class: "track" }), el("span", {}, m.active ? "Enabled" : "Disabled"));
 }
 
-function segment(options, value, set, label) {
+export function segment(options, value, set, label) {
   return el("div", { class: "seg", role: "group", "aria-label": label }, options.map(([v, t]) =>
     el("button", { "aria-pressed": String(v === value), onclick: () => set(v) }, t)));
 }
@@ -618,7 +620,7 @@ function renderMod() {
       }) }, "Open mod page") : null,
       isOwn(m) || hasUpdate(m) ? null : el("button", { title: again, onclick: guard(async () => { if (await leave()) await reinstall(m); }) }, "Reinstall"),
       isOwn(m) ? el("button", { title: "Replace it with a newer version from your own files", onclick: guard(async () => { if (await leave()) await addMod(m); }) }, "Add newer version") : null,
-      el("button", { class: "remove", title: "Take this mod out of the mods folder. History can bring it back.", onclick: guard(async () => {
+      el("button", { class: "remove", title: "Take this mod out of the mods folder. You can bring it back in Settings, Backups.", onclick: guard(async () => {
         if (!(await leave())) return;
         state.edits = {};
         state.hide = null;
@@ -797,7 +799,7 @@ async function review(changes, after) {
   if (!plan.files.length) { toast("Nothing to change. " + (changes.length > 1 ? "These mods are" : "This mod is") + " already like that."); return; }
   const one = plan.files.length === 1;
   const body = [
-    el("p", { class: "dim" }, "A copy of " + (one ? "the file" : "every file") + " is kept, so you can undo this at any time."),
+    el("p", { class: "dim" }, "A copy of " + (one ? "the file" : "every file") + " is kept, so you can undo this in Settings, Backups."),
     plan.files.map((f) => el("div", {},
       el("p", { class: "file" }, f.name + ", " + f.file),
       f.notes.map((n) => el("p", {}, n)),
@@ -811,7 +813,7 @@ async function review(changes, after) {
   await api("apply", changes);
   after();
   await reload();
-  const last = (await api("history"))[0];
+  const last = (await api("backups"))[0];
   toast("Saved. Press F10 in game to load it.", { label: "Undo", run: guard(() => undo(last)) });
 }
 
@@ -825,7 +827,7 @@ export async function reload() {
 }
 
 export const binButton = (name, run) => el("button", {
-  class: "bin", title: "Remove. History can bring it back.", "aria-label": "Remove " + name, onclick: guard(run),
+  class: "bin", title: "Remove. You can bring it back in Settings, Backups.", "aria-label": "Remove " + name, onclick: guard(run),
 }, icon("bin"));
 
 // Takes mods out of the mods folder. They are kept, so this needs no question, only a way back.
@@ -850,7 +852,7 @@ export async function removeMods(mods) {
   return true;
 }
 
-async function undo(entry, force = false) {
+export async function undo(entry, force = false) {
   try {
     await api("undo", { id: entry.id, force });
   } catch (e) {
@@ -884,46 +886,6 @@ function renderConflicts() {
     !high.length && !low.length ? el("p", { class: "empty" }, "No conflicts found.") : null,
     high.length ? [el("h3", { class: "group" }, "Fix these"), high.map(issue)] : null,
     low.length ? el("details", { open: !high.length && low.length < 4 }, el("summary", { class: "group" }, "Usually fine (" + low.length + ")"), low.map(issue)) : null));
-}
-
-/* ---------- history ---------- */
-
-async function renderHistory() {
-  const list = await api("history");
-  const parts = (h) => (h.swap ? [h.swap.in && "In: " + h.swap.in, h.swap.out && "Out: " + h.swap.out + " (kept)"].filter(Boolean) : h.files.map((f) => f.path));
-  main.replaceChildren(el("div", { class: "page" }, el("h2", {}, "History"),
-    el("p", { class: "dim" }, "Every save, newest first. Undoing puts the files back exactly as they were."),
-    list.length ? list.map((h) => el("div", { class: "issue" },
-      el("h3", {}, h.title), el("p", { class: "dim" }, new Date(h.time).toLocaleString() + (h.undone ? ", undone" : "")),
-      el("details", {}, el("summary", {}, h.swap ? "Whole mod" : h.files.length === 1 ? "1 file" : h.files.length + " files"),
-        el("div", { class: "items" }, parts(h).map((p) => el("div", {}, p)))),
-      h.undone ? null : el("div", { class: "actions" }, el("button", { onclick: guard(() => undo(h)) }, "Undo"))))
-      : el("p", { class: "empty" }, "Nothing saved yet. Your changes will show up here.")));
-}
-
-/* ---------- settings ---------- */
-
-async function renderSettings() {
-  const [{ settings, dataDir }, kept, loader] = await Promise.all([api("settings"), api("kept"), loaderSettings()]);
-  const dir = el("input", { type: "text", value: settings.modsDir, "aria-label": "Mods folder", placeholder: "Paste the path of your mod manager or Mods folder" });
-  main.replaceChildren(el("div", { class: "page" }, el("h2", {}, "Settings"), loader,
-    el("form", {
-      class: "setting", onsubmit: guard(async (e) => {
-        e.preventDefault(); await api("folder", { dir: dir.value }); await load(); state.view = "mods"; await render();
-        toast("Found " + state.mods.length + " mods.");
-      }),
-    }, el("h3", {}, "Mods folder"), el("div", { class: "line" }, dir, el("button", { class: "main" }, "Use this folder")),
-      el("p", { class: "dim" }, "The app only changes .ini files inside this folder. Enabling or disabling a mod renames its folder, the same way FlairX does it.")),
-    el("div", { class: "setting" }, el("h3", {}, "Pictures"), el("label", { class: "check" }, el("input", {
-      type: "checkbox", checked: settings.blurNsfw,
-      onchange: guard(async (e) => { await api("blur", { on: e.target.checked }); state.blur = e.target.checked; }),
-    }), "Blur pictures of mods marked NSFW")),
-    el("div", { class: "setting" }, el("h3", {}, "Backups and presets"), el("p", { class: "dim" }, dataDir),
-      el("div", {}, el("button", { onclick: guard(() => api("open", { what: "data" })) }, "Open folder"))),
-    el("div", { class: "setting" }, el("h3", {}, "Removed mods and old versions"),
-      el("p", { class: "dim" }, kept.count ? kept.count + (kept.count === 1 ? " folder, " : " folders, ") + size(kept.size) + ". They stay here so History can bring them back. If you need the space, delete folders there yourself; History cannot bring those back."
-        : "None yet. Mods you remove or update are kept, so History can bring them back."),
-      kept.count ? el("div", {}, el("button", { onclick: guard(() => api("open", { what: "kept" })) }, "Open folder")) : null)));
 }
 
 /* ---------- start ---------- */

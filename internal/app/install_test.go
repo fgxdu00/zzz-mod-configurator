@@ -333,7 +333,7 @@ func TestRemoveAndBringBack(t *testing.T) {
 	if err != nil || !gone(dir) || l.lib.Find(id) != nil {
 		t.Fatal("not removed", err)
 	}
-	if n, size := l.Kept(); n != 1 || size == 0 {
+	if n, size := kept(l.App); n != 1 || size == 0 {
 		t.Error("kept", n, size)
 	}
 	if _, err := l.Remove(id); err == nil {
@@ -350,7 +350,7 @@ func TestRemoveAndBringBack(t *testing.T) {
 	if gone(dir+" (2)") || gone(other) {
 		t.Error("the mod did not come back next to the new one")
 	}
-	if n, _ := l.Kept(); n != 0 {
+	if n, _ := kept(l.App); n != 0 {
 		t.Error("still kept", n)
 	}
 	if err := l.Undo(e.ID, false); err == nil {

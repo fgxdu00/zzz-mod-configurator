@@ -98,7 +98,7 @@ async function form(item, old, count) {
     swap();
   };
   const fresh = el("div", { class: "form" }, el("label", {}, "Name", title), el("label", { class: "check" }, on, "Enable it right after adding"));
-  const kept = el("p", { class: "dim" }, "The old version and your changes to it are kept. History brings them back.");
+  const kept = el("p", { class: "dim" }, "The old version and your changes to it are kept in Settings, Backups.");
   const swap = () => { fresh.hidden = Boolean(replace.value); kept.hidden = !replace.value; };
   const shot = el("button", { type: "button", onclick: () => pick({ accept: "image/*" }, ([f]) => { if (!image.test(f.name)) throw new Error("That is not a picture the app knows (jpg, png, webp or gif)."); picture = f; shot.textContent = f.name; }) }, "Choose picture");
   const bar = el("progress", { max: 1, value: 0, hidden: true, "aria-label": "Copying" });

@@ -13,12 +13,12 @@ It never deletes any part of a mod.
   Mods that did not come from GameBanana are listed under **added by you** and are not looked up.
 - **Add mod**: takes a mod from your own files, as an archive, a folder or loose files, picked or dropped on the window.
   Choose its name, character and picture. The files are copied; yours stay where they are. **Add newer version** on the
-  mod's page replaces it, and History brings the old one back.
+  mod's page replaces it, and Settings, Backups brings the old one back.
 - **Parts**: many mods hold several parts, such as one per character. Switch a single part off and use another mod in its
   place. The app offers this when two mods clash, and an update keeps the part off.
 - **Reinstall** a mod with one click, on its page, in the right-click menu or in Browse. If it has several files, you tick
-  the ones you want. The old one is replaced, and History can bring it back.
-- **Remove** a mod, on its card, its page, in the right-click menu or in Browse. It leaves the mods folder; History can bring it back.
+  the ones you want. The old one is replaced, and Settings, Backups can bring it back.
+- **Remove** a mod, on its card, its page, in the right-click menu or in Browse. It leaves the mods folder; Settings, Backups can bring it back.
 - **Look closer** at a mod's pictures: zoom with the wheel, drag, fit, actual size, rotate, next and previous.
 - **Enable or disable** mods, with a switch on every mod.
 - **Bake**: locks the look you picked and switches the mod's hotkeys off. Works on many mods at once.
@@ -28,7 +28,8 @@ It never deletes any part of a mod.
 - **Conflicts**: hotkeys shared by several mods, by the mod loader or by the game; two mods that change
   the same part; baked mods the game still overrides; missing files; bakes lost in a mod update.
 - **Presets**: saves a look under a name.
-- **History**: undoes any save, byte for byte.
+- **History**: the mods you viewed and installed in Browse, by day, with search. Works like the history of a web browser.
+- **Backups**, in Settings: undoes any save, byte for byte. You choose how long backups stay and how much space they take.
 
 Sort by character, name, enabled, baked, date added or date changed. Press **Select** to pick several mods and change them together. Right-click a mod to enable or disable it, open its GameBanana page in Browse, open its folder, copy its name or remove it. The mouse's back and forward buttons work.
 
@@ -61,14 +62,14 @@ Put the new `ZZZ Mod Configurator.exe` into `data\update`, also while the app is
 ## What it writes
 
 - Inside the mods folder: only `.ini` files of mods, and only after you press Save. An original line stays in
-  the file as a comment that starts with `;zmc-`, so a mod can be reset even without the app's history.
+  the file as a comment that starts with `;zmc-`, so a mod can be reset even without the app's backups.
 - Enabling or disabling a mod, or a part of it, renames its folder or `.ini` file: a name that starts with `DISABLED_` is off. The mod loader and
   FlairX use the same rule.
 - Installing puts one new folder into `Mods\<Character>`, with the `mod.json` and pictures FlairX uses. New mods are
   disabled unless you tick the box. Programs and scripts in an archive are left out.
 - Updating takes the old folder out as a whole and keeps it in `data\kept`. Undoing an install does the same with the
   new one. Removing a mod does it too. Nothing in there is ever deleted by the app; Settings shows its size.
-- Next to the app, in `data`: settings, presets, history and a copy of every file from before each save.
+- Next to the app, in `data`: settings, presets, browsing history, and backups from before each save.
   Keep this folder.
 
 The mod manager's own files are only read.
@@ -92,7 +93,7 @@ To also test on copies of real mods: `ZMC_LAB=<folder with copies> go test ./int
 | `internal/keys` | key combinations |
 | `internal/library` | reads all mods, finds conflicts |
 | `internal/app` | preview, save, undo |
-| `internal/store` | settings, presets, history |
+| `internal/store` | settings, presets, history, backups |
 | `internal/gamebanana` | reads GameBanana, downloads files |
 | `internal/unpack` | takes mods out of archives safely |
 | `internal/xxmi` | installs and starts XXMI, copies mods into it |

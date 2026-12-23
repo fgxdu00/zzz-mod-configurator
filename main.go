@@ -82,6 +82,7 @@ func run(place update.Place, mods, data, addr, site string, headless bool) (agai
 		}
 	}
 	a.Recover()
+	a.CleanBackups() // what fails is tried again at the next start
 	ui, err := fs.Sub(web, "web")
 	if err != nil {
 		return false, err

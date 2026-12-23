@@ -26,6 +26,12 @@ type Settings struct {
 	BrowseSort string `json:"browseSort,omitempty"`
 	HideAdult  bool   `json:"hideAdult,omitempty"`
 	EnableNew  bool   `json:"enableNew,omitempty"` // switch new mods on right after installing
+	NoVisits   bool   `json:"noVisits,omitempty"`  // no browsing history
+
+	// How long backups stay. Zero is for good.
+	KeepMods    int `json:"keepMods,omitempty"`    // days, for whole mods
+	KeepConfigs int `json:"keepConfigs,omitempty"` // days, for configs
+	KeepGB      int `json:"keepGB,omitempty"`      // for whole mods
 }
 
 // Preset is a saved look: values per config file.
@@ -195,4 +201,43 @@ func (s *Store) History() ([]*Entry, error) {
 		}
 	}
 	return out, nil
+}
+
+func (s *Store) DeleteEntry(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return os.Remove(filepath.Join(s.Dir, "history", filepath.Base(id)+".json"))
+}
+
+func (s *Store) BlobSize(h string) int64 {
+	if st, err := os.Stat(filepath.Join(s.Dir, "blobs", filepath.Base(h))); err == nil && st.Mode().IsRegular() {
+		return st.Size()
+	}
+	return 0
+}
+
+// Prune deletes copies that no change needs any more. It does nothing if a change cannot be
+// read, because that one may need them.
+func (s *Store) Prune() error {
+	fs, err := filepath.Glob(filepath.Join(s.Dir, "history", "*.json"))
+	if err != nil {
+		return err
+	}
+	es, err := s.History()
+	if err != nil || len(es) != len(fs) {
+		return err
+	}
+	used := map[string]bool{}
+	for _, e := range es {
+		for _, f := range e.Files {
+			used[f.Before] = true
+		}
+	}
+	bs, err := os.ReadDir(filepath.Join(s.Dir, "blobs"))
+	for _, b := range bs {
+		if !used[b.Name()] {
+			err = errors.Join(err, os.Remove(filepath.Join(s.Dir, "blobs", b.Name())))
+		}
+	}
+	return err
 }

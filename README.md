@@ -86,8 +86,13 @@ Two things are set in `d3dx.ini`, and both have a switch in Settings, Game:
 
 ## Update
 
-Put the new `ZZZ Mod Configurator.exe` into `data\update`, also while the app is open. The app then shows
-**Restart to update**, or takes the new version at its next start. With the app closed, you can also just replace the file. Keep the `data` and `XXMI` folders. There is always one app file.
+From version 2.7.0 on, the app updates itself. It looks at the [releases](https://github.com/fgxdu00/zzz-mod-configurator/releases)
+when it starts and every few hours, downloads a new version, checks it against the checksum that GitHub publishes, and shows **Restart to update**
+or takes it at the next start. It never replaces itself with an older version. **Settings, Updates** shows what is new, lets you choose
+**Only tell me** or **Don't look for them**, and can go back to the previous version. Your mods, settings and backups stay as they are.
+
+If you have an older version: get the new one from the latest release, close the app and replace its `ZZZ Mod Configurator.exe`. Keep the
+`data` and `XXMI` folders. You can also put the file into `data\update`, even while the app is open.
 
 ## What it writes
 
@@ -101,7 +106,7 @@ Put the new `ZZZ Mod Configurator.exe` into `data\update`, also while the app is
   new one. Removing a mod does it too. It stays there until you delete it, or choose in Settings, Backups how long to keep it.
 - In the app's own XXMI: the two options in `d3dx.ini` named above.
 - Next to the app, in `data`: settings, presets, saved looks, the list of downloads, a log of download speeds (`downloads.log`), browsing history, and backups from before each save.
-  Keep this folder.
+  Keep this folder. The previous version of the app is in `data\previous`.
 
 The mod manager's own files are only read.
 
@@ -116,6 +121,9 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui" -o "
 
 `rsrc_windows_amd64.syso` holds the icon and version. Rebuild it with `go-winres make --arch amd64` after a change in `winres`.
 
+To publish a version: set it in `winres/winres.json`, describe it in `CHANGELOG.md`, push to `main`, then open **Actions, release, Run workflow** on
+GitHub. That tests and builds the app and publishes it, and every installed app from 2.7.0 on gets it.
+
 To also test on copies of real mods: `ZMC_LAB=<folder with copies> go test ./internal/app -run Lab -v`.
 
 | Folder | Content |
@@ -128,7 +136,7 @@ To also test on copies of real mods: `ZMC_LAB=<folder with copies> go test ./int
 | `internal/gamebanana` | reads GameBanana, downloads files |
 | `internal/unpack` | takes mods out of archives safely |
 | `internal/xxmi` | installs and starts XXMI, copies mods into it |
-| `internal/update` | puts a new version in place of the old one |
+| `internal/update` | finds new versions on GitHub and puts them in place of the old one |
 | `internal/server`, `web` | the window |
 
 The licenses of the libraries inside the app are in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

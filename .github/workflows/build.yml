@@ -116,6 +116,67 @@ jobs:
           if (Test-Path "dist\ZZZ Mod Configurator 1.3.exe") { throw "the old copy is still there" }
           if (-not (Test-Path "dist\ZZZ Mod Configurator notes.txt")) { throw "a wrong file was deleted" }
           Remove-Item "dist\ZZZ Mod Configurator notes.txt"
+      - name: Update from a release and go back
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $t = "$env:RUNNER_TEMP\hub"; New-Item -ItemType Directory -Force $t, "$t\app", "$t\ZZMI\Mods\Anna\Coat" | Out-Null
+          Set-Content "$t\ZZMI\Mods\Anna\Coat\mod.ini" "[Constants]`nglobal persist `$look = 0"
+          $exe = "$t\app\ZZZ Mod Configurator.exe"; Copy-Item "dist\ZZZ Mod Configurator.exe" $exe
+          function Version { (Get-Item $exe).VersionInfo.ProductVersion }
+          $was = Version
+          # The next version, packed the same way as a real release.
+          Copy-Item -Recurse winres "$t\winres"
+          (Get-Content "$t\winres\winres.json" -Raw).Replace("`"$was`"", '"99.0.0"') | Set-Content "$t\winres\winres.json"
+          Copy-Item rsrc_windows_amd64.syso "$t\keep.syso"
+          go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --in "$t\winres\winres.json"
+          go build -trimpath -ldflags "-s -w -H windowsgui" -o "$t\new\ZZZ Mod Configurator.exe" .
+          Copy-Item "$t\keep.syso" rsrc_windows_amd64.syso
+          ./.github/package.ps1 -Exe "$t\new\ZZZ Mod Configurator.exe" -Out "$t\site" -Version 99.0.0 -Notes "- Test notes"
+          go build -o "$t\hub.exe" ./internal/update/testdata/hub
+          $hub = Start-Process "$t\hub.exe" -ArgumentList "127.0.0.1:8377", "`"$t\site`"", "99.0.0" -PassThru
+          $p = Start-Process $exe -ArgumentList "-releases", "http://127.0.0.1:8377", "-mods", "`"$t\ZZMI\Mods`"" -PassThru
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          function Running {
+            foreach ($try in 1..30) {
+              Start-Sleep 1
+              $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue)
+              if ($q.Count -eq 1 -and $q[0].MainWindowHandle -and $q[0].MainWindowTitle -eq "ZZZ Mod Configurator") { return $q[0] }
+            }
+            throw "$($q.Count) copies are running, none with a window"
+          }
+          function Find($name) {
+            $win = [System.Windows.Automation.AutomationElement]::FromHandle((Running).MainWindowHandle)
+            foreach ($try in 1..25) {
+              $e = @($win.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition)) | Where-Object { $_.Current.Name -like $name } | Select-Object -Last 1
+              if ($e) { return $e }
+              Start-Sleep 1
+            }
+            throw "the page does not show '$name'"
+          }
+          function Click($name) {
+            $e = Find $name; $x = $null
+            if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$x)) { $x.Invoke() } else { $e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+          }
+          Click "Restart to update"
+          if (-not $p.WaitForExit(20000)) { throw "the old version did not close" }
+          Running | Out-Null
+          if ((Version) -ne "99.0.0") { throw "the app is still $(Version)" }
+          Click "Settings"; Click "Updates"; Find "ZZZ Mod Configurator 99.0.0" | Out-Null; Find "*Test notes*" | Out-Null
+          $p = Running
+          Click "Go back to $was"; Find "The app restarts*" | Out-Null; Click "Go back"
+          if (-not $p.WaitForExit(20000)) { throw "the new version did not close" }
+          Running | Out-Null
+          if ((Version) -ne $was) { throw "the app is $(Version) after going back" }
+          Click "Settings"; Click "Updates"; Find "*You went back from it*" | Out-Null
+          Start-Sleep 5
+          if (Get-ChildItem "$t\app\data\update") { throw "the version is loaded again after going back" }
+          if (@(Get-ChildItem "$t\app" -Filter *.exe).Count -ne 1) { throw "more than one app file" }
+          Write-Host "::notice::the app updated itself from $was to 99.0.0 and went back"
+          Stop-Process (Running); Stop-Process $hub; Start-Sleep 2
+      - name: Pack it like a release
+        shell: pwsh
+        run: ./.github/package.ps1 -Exe "dist/ZZZ Mod Configurator.exe" -Out "$env:RUNNER_TEMP/release"
       - name: Set up the real XXMI and start a stand-in for the game
         shell: pwsh
         run: |

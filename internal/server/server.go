@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -32,7 +33,7 @@ type Server struct {
 	UI   fs.FS
 	Open func(target string) error // opens a folder or an https address
 	// Update is where a new version of the app arrives. Quit ends this one and starts it.
-	Update update.Place
+	Update *update.Updater
 	Quit   func()
 
 	token string
@@ -254,17 +255,26 @@ func (s *Server) routes() http.Handler {
 		return a.UseSet(in.ID)
 	}))
 	mux.HandleFunc("POST /api/play", post(func(in struct{ Update bool }) (any, error) { return none{}, a.Play(in.Update) }))
-	mux.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]bool{"ready": s.Update.Ready()}, nil)
-	})
-	mux.HandleFunc("POST /api/update", func(w http.ResponseWriter, r *http.Request) {
-		err := a.Stop(s.Update.Apply)
-		reply(w, none{}, err)
-		if err == nil {
-			http.NewResponseController(w).Flush()
-			s.Quit()
+	mux.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) { reply(w, s.Update.State(), nil) })
+	// restart ends this version and starts the one that f put in its place.
+	restart := func(f func() error) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			err := a.Stop(f)
+			reply(w, none{}, err)
+			if err == nil {
+				http.NewResponseController(w).Flush()
+				s.Quit()
+			}
 		}
-	})
+	}
+	mux.HandleFunc("POST /api/update", restart(s.Update.Apply))
+	mux.HandleFunc("POST /api/update/back", restart(s.Update.Return))
+	mux.HandleFunc("POST /api/update/check", post(func(none) (any, error) { return none{}, s.Update.Check(context.Background()) }))
+	mux.HandleFunc("POST /api/update/get", post(func(none) (any, error) {
+		go s.Update.Get(context.Background())
+		return none{}, nil
+	}))
+	mux.HandleFunc("POST /api/update/mode", post(func(in struct{ Mode string }) (any, error) { return none{}, s.Update.SetMode(in.Mode) }))
 
 	s.browse(mux)
 

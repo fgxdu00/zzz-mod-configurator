@@ -1,0 +1,13 @@
+# Changes
+
+The text under a version becomes the text of its release, and the app shows it in Settings, Updates.
+
+## 2.7.0
+
+- **Updates**: the app now updates itself from GitHub. Settings, Updates shows what is new, lets you choose to only be told, and can go back to the previous version
+- **Presets**: save which mods are enabled and switch between such sets with a click
+- **Downloads** page: a queue in the order you want, speed, time left and disk space, and buttons to enable, reinstall or remove each mod
+- **Steadier and faster downloads**: up to 16 connections, slow servers are replaced, and a download goes on after a break or a restart
+- **Changes load in the running game** by themselves, with buttons to reload the mods and to show or hide them
+- **Shader cache** of the mod loader is on, with a switch in Settings, Game
+- Character pictures in the list on the left, and every page uses the whole window

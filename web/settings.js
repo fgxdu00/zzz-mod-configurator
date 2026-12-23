@@ -1,10 +1,10 @@
 // The settings, on tabs, and the backups.
 import { api, el, main } from "./ui.js";
-import { ask, go, guard, load, render, state, toast, undo } from "./app.js";
+import { ask, checkUpdate, go, guard, leave, load, render, sinceText, state, toast, undo } from "./app.js";
 import { applySettings, size } from "./browse.js";
 import { loaderSettings } from "./play.js";
 
-const tabs = { general: ["General", general], game: ["Game", async () => [await loaderSettings()]], browse: ["Browse", browse], backups: ["Backups", backups] };
+const tabs = { general: ["General", general], game: ["Game", async () => [await loaderSettings()]], browse: ["Browse", browse], backups: ["Backups", backups], updates: ["Updates", updates] };
 let tab = "general";
 
 export async function openSettings(name) { tab = name; await go("settings"); }
@@ -59,6 +59,62 @@ async function browse() {
     part("Browsing history", tick("Remember the mods I view and install", !settings.noVisits, set((on) => ({ noVisits: !on }))),
       el("p", { class: "dim" }, "They are listed under History, only on this PC. Switching this off keeps what is there already.")),
   ];
+}
+
+/* ---------- updates of this app ---------- */
+
+const repo = "https://github.com/fgxdu00/zzz-mod-configurator";
+
+// The notes of a release: headings, lists and paragraphs. How to download the app is of no use here.
+function notes(text) {
+  const out = [], plain = (s) => s.replace(/\*\*|`/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+  for (const l of text.split(/^#+ *Download\b/m)[0].split(/\r?\n/)) {
+    const [, head, dot, rest] = /^(#+ +)?([-*] +)?(.*)$/.exec(l.trim());
+    if (!rest) continue;
+    if (dot) { if (out.at(-1)?.tagName !== "UL") out.push(el("ul")); out.at(-1).append(el("li", {}, plain(rest))); } else out.push(el(head ? "h4" : "p", {}, plain(rest)));
+  }
+  return out;
+}
+
+const since = (time) => (Date.now() - Date.parse(time) < 60000 ? "just now" : sinceText(Date.parse(time) / 1000));
+
+async function updates() {
+  const now = el("div", { class: "setting" }), news = el("div", { class: "setting" }), how = el("div", { class: "setting" }), back = el("div", { class: "setting" });
+  const web = (url) => guard(() => api("web", { url }));
+  const start = (path, body = {}) => guard(async () => { if (await leave()) await api(path, body); });
+  let last = "", timer = 0;
+  const show = async () => {
+    const s = await api("update"), busy = s.checking || s.loading;
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (now.isConnected) show().catch(() => {}); }, busy ? 400 : 5000);
+    const looks = JSON.stringify([s, s.checked && since(s.checked)]);
+    if (looks === last) return;
+    last = looks;
+    const focus = document.activeElement?.textContent, had = now.contains(document.activeElement);
+    const check = el("button", { disabled: busy, onclick: guard(async () => { const p = api("update/check", {}); show(); try { await p; } finally { await show(); checkUpdate(); } }) }, "Check now");
+    const get = s.newest && !s.ready && !s.loading ? el("button", { class: "main", onclick: guard(async () => { await api("update/get", {}); await new Promise((r) => setTimeout(r, 150)); await show(); }) }, "Update to " + s.newest) : null;
+    const text = s.loading ? "Downloading version " + s.newest + ", " + size(s.got) + " of " + size(s.total) : s.checking ? "Looking for a new version\u2026"
+      : s.ready ? (s.waiting ? "Version " + s.waiting : "A new version") + " is ready. It starts when you restart the app."
+      : s.newest ? "Version " + s.newest + " is available." + (s.skipped ? " You went back from it, so it is not installed by itself." : "") : s.checked ? "You have the newest version." : "";
+    now.replaceChildren(...[el("h3", {}, "ZZZ Mod Configurator " + s.version), text ? el("p", { role: "status" }, text) : null,
+      s.loading ? el("progress", { max: s.total || 1, value: s.got, "aria-label": "Update" }) : null,
+      s.error ? el("p", { class: "bad" }, s.error[0].toUpperCase() + s.error.slice(1) + ".") : null,
+      el("div", { class: "line wrap" }, s.ready ? el("button", { class: "main", onclick: start("update") }, "Restart now") : null, get, check,
+        s.checked ? el("span", { class: "dim" }, "Checked " + since(s.checked)) : null)].filter(Boolean));
+    if (had) [...now.querySelectorAll("button")].find((b) => b.textContent === focus)?.focus({ preventScroll: true });
+    news.replaceChildren(el("h3", {}, "What\u2019s new"), ...s.news.map((r) => el("div", { class: "notes" }, el("p", { class: "dim" }, "Version " + r.version + ", " + new Date(r.time).toLocaleDateString(undefined, { dateStyle: "medium" })), notes(r.notes))),
+      el("div", {}, el("button", { onclick: web(s.news[0]?.page || repo + "/releases") }, s.news.length ? "Open on GitHub" : "All versions on GitHub")));
+    how.replaceChildren(el("h3", {}, "New versions"), ...[["", "Install by themselves", "The app looks for a new version when it starts and every few hours, downloads it, and takes it at the next start."],
+      ["tell", "Only tell me", "You decide when a new version is downloaded."], ["off", "Don\u2019t look for them", "You can still press Check now."]].map(([v, name, about]) =>
+      el("label", { class: "choice" }, el("input", { type: "radio", name: "mode", value: v, checked: s.mode === v, onchange: guard(async () => { await api("update/mode", { mode: v }); if (v !== "off") api("update/check", {}).catch(() => {}); await show(); }) }), el("span", {}, name, el("span", { class: "dim" }, about)))));
+    back.hidden = !s.previous;
+    back.replaceChildren(el("h3", {}, "Previous version"), el("p", { class: "dim" }, "If something does not work after an update, you can go back. Your mods, settings and backups stay as they are."),
+      el("div", {}, el("button", { onclick: guard(async () => {
+        if (await ask("Go back to version " + s.previous + "?", "The app restarts. It does not install version " + (s.newest || s.version) + " by itself again, but it takes the next one after it.", "Go back")) await start("update/back")();
+      }) }, "Go back to " + s.previous)));
+  };
+  await show();
+  return [now, news, how, back];
 }
 
 /* ---------- backups ---------- */

@@ -9,7 +9,7 @@ import (
 
 func TestApply(t *testing.T) {
 	dir := t.TempDir()
-	p := At(filepath.Join(dir, "App.exe"))
+	p := At(filepath.Join(dir, "App.exe"), "1.0")
 	write := func(path string, b []byte) {
 		t.Helper()
 		if err := os.WriteFile(path, b, 0o755); err != nil {
@@ -59,5 +59,37 @@ func TestApply(t *testing.T) {
 	p.Clean()
 	if es, _ := os.ReadDir(p.dir); len(es) != 0 {
 		t.Fatal("files are left over")
+	}
+	if b, _ := os.ReadFile(p.kept); string(b) != "old" {
+		t.Fatal("the old version is gone")
+	}
+	if p.Previous() != "" || p.GoBack() == nil {
+		t.Fatal("it goes back to something that is not this app")
+	}
+	v := fileVersion(p.Target)
+	if parse(v) == nil {
+		t.Fatalf("version %q", v)
+	}
+
+	// An older version is not an update, but the way back.
+	p.Version = "99.0"
+	write(p.new(), full)
+	if p.Ready() {
+		t.Fatal("an older version counts as new")
+	}
+	write(p.kept, full)
+	write(p.Target, []byte("99"))
+	if p.Previous() != v {
+		t.Fatalf("previous %q", p.Previous())
+	}
+	if err := p.GoBack(); err != nil {
+		t.Fatal(err)
+	}
+	if fileVersion(p.Target) != v || whole(p.new()) {
+		t.Fatal("not back")
+	}
+	p.Clean()
+	if b, _ := os.ReadFile(p.kept); string(b) != "99" {
+		t.Fatal("the newer version is gone")
 	}
 }

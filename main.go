@@ -2,7 +2,9 @@
 package main
 
 import (
+	"context"
 	"embed"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -21,6 +23,21 @@ import (
 //go:embed web
 var web embed.FS
 
+// The version is in one place only: the file that also gives it to Windows.
+//
+//go:embed winres/winres.json
+var winres []byte
+
+func version() string {
+	var v struct {
+		Types map[string]map[string]struct {
+			Info map[string]map[string]string `json:"info"`
+		} `json:"RT_VERSION"`
+	}
+	json.Unmarshal(winres, &v)
+	return v.Types["#1"]["0000"].Info["0409"]["ProductVersion"]
+}
+
 const appName = "ZZZ Mod Configurator"
 
 func main() {
@@ -28,13 +45,14 @@ func main() {
 	data := flag.String("data", "", "folder for settings, presets and backups")
 	addr := flag.String("addr", "127.0.0.1:0", "local address")
 	site := flag.String("site", "", "address of a test server to use instead of GameBanana")
+	releases := flag.String("releases", "", "address of a test server to use instead of GitHub")
 	headless := flag.Bool("no-window", false, "print the address instead of opening a window")
 	flag.Parse()
 
 	place, err := place() // before an update renames this file
 	if err == nil {
 		var again bool
-		if again, err = run(place, *mods, *data, *addr, *site, *headless); err == nil && again {
+		if again, err = run(place, *mods, *data, *addr, *site, *releases, *headless); err == nil && again {
 			err = restart(place.Target)
 		}
 	}
@@ -46,7 +64,7 @@ func main() {
 
 // run shows the app until it is closed. It returns true when a new version took its place
 // and should be started.
-func run(place update.Place, mods, data, addr, site string, headless bool) (again bool, err error) {
+func run(place update.Place, mods, data, addr, site, releases string, headless bool) (again bool, err error) {
 	if data == "" {
 		if data, err = dataDir(); err != nil {
 			return false, err
@@ -89,12 +107,16 @@ func run(place update.Place, mods, data, addr, site string, headless bool) (agai
 	if err != nil {
 		return false, err
 	}
+	news := update.New(place, st, releases)
 	quit := make(chan struct{})
-	s := &server.Server{App: a, UI: ui, Open: openTarget, Update: place, Quit: func() { close(quit) }}
+	s := &server.Server{App: a, UI: ui, Open: openTarget, Update: news, Quit: func() { close(quit) }}
 	url, err := s.Listen(addr)
 	if err != nil {
 		return false, err
 	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go news.Run(ctx)
 	if headless {
 		fmt.Println(url)
 		<-quit
@@ -121,7 +143,7 @@ func place() (update.Place, error) {
 	if reCopy.MatchString(filepath.Base(exe)) {
 		exe = filepath.Join(filepath.Dir(exe), appName+".exe")
 	}
-	return update.At(exe), nil
+	return update.At(exe, version()), nil
 }
 
 func restart(exe string) error {

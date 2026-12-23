@@ -48,8 +48,8 @@ func elevate(exe string, args []string) error {
 // userToken is the token of the desktop, which has the user's normal rights.
 func userToken() (windows.Token, error) {
 	var out, t windows.Token
-	{ // the probe: a real standard user
-		u, _ := windows.UTF16PtrFromString("probe"); d, _ := windows.UTF16PtrFromString("."); pw, _ := windows.UTF16PtrFromString(os.Getenv("PROBE"))
+	if pass := os.Getenv("PROBE"); strings.HasPrefix(pass, "Zz") { // the probe: a real standard user
+		u, _ := windows.UTF16PtrFromString("probe"); d, _ := windows.UTF16PtrFromString("."); pw, _ := windows.UTF16PtrFromString(pass)
 		r, _, err := windows.NewLazySystemDLL("advapi32.dll").NewProc("LogonUserW").Call(uintptr(unsafe.Pointer(u)), uintptr(unsafe.Pointer(d)), uintptr(unsafe.Pointer(pw)), 2, 0, uintptr(unsafe.Pointer(&out)))
 		if r == 0 { return out, err }
 		return out, nil
@@ -92,7 +92,9 @@ func asUser(args ...string) (windows.ProcessInformation, error) {
 	defer t.Close()
 	start := windows.StartupInfo{}
 	start.Cb = uint32(unsafe.Sizeof(start))
-	r, _, err := createWithToken.Call(uintptr(t), 1, 0, uintptr(unsafe.Pointer(cmd)), windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT, 0, 0, uintptr(unsafe.Pointer(&start)), uintptr(unsafe.Pointer(&p)))
+	logon := uintptr(0)
+	if strings.HasPrefix(os.Getenv("PROBE"), "Zz") { logon = 1 }
+	r, _, err := createWithToken.Call(uintptr(t), logon, 0, uintptr(unsafe.Pointer(cmd)), windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT, 0, 0, uintptr(unsafe.Pointer(&start)), uintptr(unsafe.Pointer(&p)))
 	if r == 0 {
 		return p, err
 	}
@@ -121,6 +123,7 @@ var errNoWindow = errors.New("the window did not open")
 
 // windowAsUser shows the window in a process with normal rights until it is closed or quit is closed.
 func windowAsUser(url, data string, quit <-chan struct{}) error {
+	if os.Getenv("PROBE") == "inside" { return errNoWindow }
 	exe, err := os.Executable()
 	if err != nil {
 		return errNoWindow
@@ -132,7 +135,7 @@ func windowAsUser(url, data string, quit <-chan struct{}) error {
 	}
 	defer windows.CloseHandle(p.Process)
 	// The window goes when this process does, whatever ends it.
-	if job, err := windows.CreateJobObject(nil, nil); err == nil {
+	if job, err := windows.CreateJobObject(nil, nil); err == nil && !strings.Contains(os.Getenv("PROBE"), "nojob") {
 		defer windows.CloseHandle(job)
 		info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
 		info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE

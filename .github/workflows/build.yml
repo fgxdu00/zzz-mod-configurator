@@ -10,22 +10,32 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: go mod edit -replace github.com/jchv/go-webview2=./wv
-      - run: go build -o z.exe .
+      - run: go build -ldflags "-H windowsgui" -o z.exe .
       - run: go build -o level.exe ./testdata/level
       - shell: pwsh
         run: |
+          function Show($d, $what, $max) {
+            $t = Get-Date; $seen = ""
+            while (((Get-Date) - $t).TotalSeconds -lt $max) {
+              $a = @(Get-Process z -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id):$($_.MainWindowHandle):$($_.MainWindowTitle)" }) -join " / "
+              if ($a -ne $seen) { "$what $([int]((Get-Date) - $t).TotalMilliseconds) ms: $a"; $seen = $a }
+              if ($a -like "*ZZZ*") { break }
+              Start-Sleep -Milliseconds 100
+            }
+            "$what log: $((Get-Content "$d\window.log" -ErrorAction SilentlyContinue | Select-Object -First 3) -join ' | ')"
+          }
+          function End { Get-Process z, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
+          foreach ($n in 1..3) { foreach ($m in "inside", "job", "nojob") {
+            $env:PROBE = $m; $d = "$env:RUNNER_TEMP\$m$n"
+            Start-Process .\z.exe -ArgumentList "-data", $d
+            Show $d "$m $n" 40; End
+          } }
           $env:PROBE = "Zz9!" + [guid]::NewGuid().ToString("N").Substring(0, 9)
           net user probe $env:PROBE /add | Out-Null
-          $d = "$env:RUNNER_TEMP\d"; New-Item -ItemType Directory $d | Out-Null; icacls $d /grant "Everyone:(OI)(CI)F" | Out-Null; icacls "$pwd" /grant "Everyone:(OI)(CI)RX" | Out-Null
-          $p = Start-Process .\z.exe -ArgumentList "-data", $d -PassThru
-          Start-Sleep 45
-          $all = @(Get-Process z)
-          $l = @($all | ForEach-Object { "$(.\level.exe $_.Id) '$($_.MainWindowTitle)'" }) -join " / "
-          Write-Host "##[notice]standard user => $l | $(Get-Content "$d\window.log" -ErrorAction SilentlyContinue)"
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
-          $w = $all | Where-Object MainWindowHandle | Select-Object -First 1
-          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object | ForEach-Object Count; $win = [System.Windows.Automation.AutomationElement]::FromHandle($w.MainWindowHandle)
-          $names = @($win.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) | Select-Object -First 12
-          Write-Host "##[notice]page: $($names -join ', ')"
-          Stop-Process $p; Start-Sleep 3
-          Write-Host "##[notice]left after the app was stopped: $(@(Get-Process z -ErrorAction SilentlyContinue).Count)"
+          foreach ($n in 1, 2) {
+          $d = "$env:PUBLIC\d$n"; New-Item -ItemType Directory $d | Out-Null; icacls $d /grant "Everyone:(OI)(CI)F" | Out-Null; Copy-Item z.exe $env:PUBLIC -Force
+          Start-Process "$env:PUBLIC\z.exe" -ArgumentList "-data", $d
+          Show $d "standard $n" 60
+          Get-Process z | ForEach-Object { "$(.\level.exe $_.Id)" }
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -like "*webview*" -or $_.Name -like "z.exe" -or $_.Name -like "Wer*" } | ForEach-Object { "$($_.Name) $($_.ProcessId) from $($_.ParentProcessId)" }
+          End }

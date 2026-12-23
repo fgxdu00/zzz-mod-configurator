@@ -14,7 +14,7 @@ jobs:
       - run: go build -o level.exe ./testdata/level
       - shell: pwsh
         run: |
-          $env:PROBE = "Zz9!" + [guid]::NewGuid().ToString("N").Substring(0, 12)
+          $env:PROBE = "Zz9!" + [guid]::NewGuid().ToString("N").Substring(0, 9)
           net user probe $env:PROBE /add | Out-Null
           $d = "$env:RUNNER_TEMP\d"; New-Item -ItemType Directory $d | Out-Null; icacls $d /grant "Everyone:(OI)(CI)F" | Out-Null; icacls "$pwd" /grant "Everyone:(OI)(CI)RX" | Out-Null
           $p = Start-Process .\z.exe -ArgumentList "-data", $d -PassThru

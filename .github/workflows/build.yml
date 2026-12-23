@@ -25,17 +25,18 @@ jobs:
             "$what log: $((Get-Content "$d\window.log" -ErrorAction SilentlyContinue | Select-Object -First 3) -join ' | ')"
           }
           function End { Get-Process z, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
-          foreach ($n in 1..3) { foreach ($m in "inside", "job", "nojob") {
-            $env:PROBE = $m; $d = "$env:RUNNER_TEMP\$m$n"
-            Start-Process .\z.exe -ArgumentList "-data", $d
-            Show $d "$m $n" 40; End
-          } }
           $env:PROBE = "Zz9!" + [guid]::NewGuid().ToString("N").Substring(0, 9)
           net user probe $env:PROBE /add | Out-Null
-          foreach ($n in 1, 2) {
-          $d = "$env:PUBLIC\d$n"; New-Item -ItemType Directory $d | Out-Null; icacls $d /grant "Everyone:(OI)(CI)F" | Out-Null; Copy-Item z.exe $env:PUBLIC -Force
-          Start-Process "$env:PUBLIC\z.exe" -ArgumentList "-data", $d
-          Show $d "standard $n" 60
-          Get-Process z | ForEach-Object { "$(.\level.exe $_.Id)" }
+          $cred = [pscredential]::new("probe", (ConvertTo-SecureString $env:PROBE -AsPlainText -Force)); Copy-Item z.exe $env:PUBLIC -Force
+          "started by hand first: a regular user's app, not split"
+          foreach ($n in "hand1", "hand2", "split1", "split2") {
+          $d = "$env:PUBLIC\$n"; New-Item -ItemType Directory $d | Out-Null; icacls $d /grant "Everyone:(OI)(CI)F" | Out-Null
+          if ($n -like "hand*") { Start-Process "$env:PUBLIC\z.exe" -ArgumentList "-data", $d -Credential $cred -LoadUserProfile -WorkingDirectory $env:PUBLIC }
+          else { Start-Process "$env:PUBLIC\z.exe" -ArgumentList "-data", $d }
+          Show $d $n 45
+          Get-Process z -ErrorAction SilentlyContinue | ForEach-Object { "$(.\level.exe $_.Id)" }
           Get-CimInstance Win32_Process | Where-Object { $_.Name -like "*webview*" -or $_.Name -like "z.exe" -or $_.Name -like "Wer*" } | ForEach-Object { "$($_.Name) $($_.ProcessId) from $($_.ParentProcessId)" }
+          "LOG"; Get-Content "$d\window.log" -ErrorAction SilentlyContinue | Select-Object -First 12; "ENDLOG"
           End }
+          "whole policy"; (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System").EnableLUA
+          Get-WinEvent -LogName Application -MaxEvents 15 | ForEach-Object { "$($_.TimeCreated) $($_.ProviderName) $(($_.Message -split "`n")[0..6] -join ' ')" }

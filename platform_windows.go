@@ -77,10 +77,6 @@ var errNoWebView = errors.New("this PC has no WebView2")
 
 // showOnly is the process that only has the window.
 func showOnly(url, data string) {
-	if f, err := os.Create(filepath.Join(data, "window.log")); err == nil {
-		debug.SetCrashOutput(f, debug.CrashOptions{}) // nobody sees it otherwise
-		f.Close()
-	}
 	if err := show(url, data, nil); err == errNoWebView {
 		os.Exit(noWebView)
 	} else if err != nil {
@@ -89,6 +85,7 @@ func showOnly(url, data string) {
 }
 
 func show(url, data string, quit <-chan struct{}) error {
+	if f, err := os.OpenFile(filepath.Join(data, "window.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o666); err == nil { debug.SetCrashOutput(f, debug.CrashOptions{}); f.Close() }
 	profile, err := filepath.Abs(data)
 	if err != nil {
 		return err

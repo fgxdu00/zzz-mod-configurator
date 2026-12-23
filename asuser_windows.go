@@ -2,7 +2,9 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -134,6 +136,7 @@ func windowAsUser(url, data string, quit <-chan struct{}) error {
 	}
 	p, err := asUser(exe, "-show", url, "-data", data)
 	if err != nil {
+		noteWindow(data, err.Error())
 		return errNoWindow
 	}
 	defer windows.CloseHandle(p.Process)
@@ -172,9 +175,15 @@ func windowAsUser(url, data string, quit <-chan struct{}) error {
 		return browser(url, quit)
 	}
 	if code != 0 && time.Since(since) < 10*time.Second {
+		noteWindow(data, fmt.Sprintf("ended with code %#x", code))
 		return errNoWindow
 	}
 	return nil
+}
+
+// noteWindow leaves a trace of why the window has administrator rights after all.
+func noteWindow(data, text string) {
+	os.WriteFile(filepath.Join(data, "window.log"), []byte(time.Now().Format(time.DateTime)+" "+text+"\n"), 0o644)
 }
 
 var (

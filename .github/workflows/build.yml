@@ -36,11 +36,18 @@ jobs:
           $i.Save("$pwd\dist\window.png")
           $p.Refresh()
           if ($p.HasExited) { throw "the app closed, code $($p.ExitCode)" }
-          "Window: $($p.MainWindowTitle)"
-          if ($p.MainWindowTitle -ne "ZZZ Mod Configurator") { throw "no app window" }
+          # An administrator's app has its window in a second process with normal rights.
+          $w = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object MainWindowHandle)[0]
+          "Window: $($w.MainWindowTitle)"
+          go build -o "$env:RUNNER_TEMP\level.exe" ./testdata/level
+          $levels = "$(& "$env:RUNNER_TEMP\level.exe" $p.Id) for the app, $(& "$env:RUNNER_TEMP\level.exe" $w.Id) for its window"
+          Write-Host "::notice::rights: $levels"
+          Get-Content "$env:RUNNER_TEMP\data\window.log" -ErrorAction SilentlyContinue
+          if ($w.Id -eq $p.Id -or $levels -ne "S-1-16-12288 for the app, S-1-16-8192 for its window") { throw "wrong rights: $levels" }
+          if ($w.MainWindowTitle -ne "ZZZ Mod Configurator") { throw "no app window" }
           # Error messages have the same title, so look for the mod inside the page itself.
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-          $win = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+          $win = [System.Windows.Automation.AutomationElement]::FromHandle($w.MainWindowHandle)
           function Page { @($win.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition)) }
           function Await($name) {
             foreach ($try in 1..12) {
@@ -59,7 +66,7 @@ jobs:
             [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
           "@
-          [Win.Mouse]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+          [Win.Mouse]::SetForegroundWindow($w.MainWindowHandle) | Out-Null
           $r = $win.Current.BoundingRectangle
           [Win.Mouse]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) | Out-Null
           function Press($button) {
@@ -97,20 +104,24 @@ jobs:
           $go.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
           if (-not $p.WaitForExit(20000)) { throw "the old version did not close" }
           Start-Sleep 15
-          $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue)
+          $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object MainWindowHandle)
           if ($q.Count -ne 1) { throw "$($q.Count) copies are running after the update" }
-          if (-not $q[0].MainWindowHandle -or $q[0].MainWindowTitle -ne "ZZZ Mod Configurator") { throw "the new version has no window: '$($q[0].MainWindowTitle)'" }
+          if ($q[0].MainWindowTitle -ne "ZZZ Mod Configurator") { throw "the new version has no window: '$($q[0].MainWindowTitle)'" }
           if ((Get-FileHash $exe).Hash -ne $new -or $new -eq $was) { throw "the app file was not replaced" }
           if (Get-ChildItem "dist\data\update") { throw "files are left in the update folder" }
           # One that arrives while the app is closed is taken at the next start.
-          Stop-Process $q[0]; Start-Sleep 4
+          Get-Process "ZZZ Mod Configurator" | Where-Object { -not $_.MainWindowHandle } | Stop-Process; Start-Sleep 4
+          if (Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue) { throw "the window stays without the app" }
           go build -trimpath -ldflags "-s -w -H windowsgui" -o "dist\data\update\ZZZ Mod Configurator.exe" .
           $p = Start-Process $exe -ArgumentList "-mods", "`"$mods`"", "-data", "`"$env:RUNNER_TEMP\data`"" -PassThru
           Start-Sleep 15
-          $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue)
+          $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object MainWindowHandle)
           if ($q.Count -ne 1 -or -not $q[0].MainWindowHandle) { throw "the update at the start did not open a window" }
           if ((Get-FileHash $exe).Hash -eq $new) { throw "the update at the start was not taken" }
-          Stop-Process $q[0]; Start-Sleep 2
+          # Closing the window ends the app.
+          $q[0].CloseMainWindow() | Out-Null
+          if (-not $p.WaitForExit(15000)) { throw "the app goes on without its window" }
+          Start-Sleep 2
           if (@(Get-ChildItem "dist" -Filter *.exe).Count -ne 1) { throw "more than one app file" }
           Remove-Item "dist\data" -Recurse
           if (Test-Path "dist\ZZZ Mod Configurator 1.3.exe") { throw "the old copy is still there" }
@@ -139,8 +150,8 @@ jobs:
           function Running {
             foreach ($try in 1..30) {
               Start-Sleep 1
-              $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue)
-              if ($q.Count -eq 1 -and $q[0].MainWindowHandle -and $q[0].MainWindowTitle -eq "ZZZ Mod Configurator") { return $q[0] }
+              $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object MainWindowHandle)
+              if ($q.Count -eq 1 -and $q[0].MainWindowTitle -eq "ZZZ Mod Configurator") { return $q[0] }
             }
             throw "$($q.Count) copies are running, none with a window"
           }
@@ -175,7 +186,23 @@ jobs:
           if (Get-ChildItem "$t\app\data\update") { throw "the version is loaded again after going back" }
           if (@(Get-ChildItem "$t\app" -Filter *.exe).Count -ne 1) { throw "more than one app file" }
           Write-Host "::notice::the app updated itself from $was to 99.0.0 and went back"
-          Stop-Process (Running); Stop-Process $hub; Start-Sleep 2
+          (Running).CloseMainWindow() | Out-Null; Stop-Process $hub; Start-Sleep 2
+      - name: Start as a regular user and become administrator
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $level = "$env:RUNNER_TEMP\level.exe"; $t = "$env:RUNNER_TEMP\rights"; New-Item -ItemType Directory -Force "$t\data" | Out-Null
+          Copy-Item "dist\ZZZ Mod Configurator.exe" "$t\zmc.exe"
+          $uac = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+          foreach ($admin in $false, $true) {
+            Set-Content "$t\data\settings.json" (@{ admin = $admin; updates = "off" } | ConvertTo-Json)
+            runas /trustlevel:0x20000 "$t\zmc.exe"
+            Start-Sleep 15
+            $q = @(Get-Process zmc -ErrorAction SilentlyContinue)
+            $have = @($q | ForEach-Object { & $level $_.Id } | Sort-Object) -join ", "
+            Write-Host "::notice::administrator ${admin}: $have (UAC $($uac.EnableLUA), asks $($uac.ConsentPromptBehaviorAdmin))"
+            $q | Stop-Process -ErrorAction SilentlyContinue; Start-Sleep 4
+          }
       - name: Pack it like a release
         shell: pwsh
         run: ./.github/package.ps1 -Exe "dist/ZZZ Mod Configurator.exe" -Out "$env:RUNNER_TEMP/release"
@@ -228,10 +255,10 @@ jobs:
           Stop-Process $app; Start-Sleep 8
           Get-ChildItem $game -Filter *.txt | ForEach-Object { "$($_.Name): $(Get-Content $_)" }
           $app = Start-Process "dist\ZZZ Mod Configurator.exe" -ArgumentList "-data", "`"$t\app\data`"" -PassThru
-          Start-Sleep 12; $app.Refresh()
+          Start-Sleep 12; $face = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object MainWindowHandle)[0]
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
           Add-Type -Name Front -Namespace Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();'
-          $win = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+          $win = [System.Windows.Automation.AutomationElement]::FromHandle($face.MainWindowHandle)
           function Find($name) {
             foreach ($try in 1..15) {
               $e = @($win.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition)) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1
@@ -247,8 +274,8 @@ jobs:
           $migoto = "$own\ZZMI\d3d11_log.txt"
           function Lines { $f = [IO.File]::Open($migoto, "Open", "Read", "ReadWrite, Delete"); $r = [IO.StreamReader]::new($f); $x = $r.ReadToEnd(); $r.Close(); $x -split "`n" }
           function Reloads { @(Lines | Where-Object { $_ -like "*Reloaded config*" }).Count }
-          $front = [Win.Front]::SetForegroundWindow($app.MainWindowHandle); Start-Sleep 1
-          "In front: $front, $([Win.Front]::GetForegroundWindow() -eq $app.MainWindowHandle)"
+          $front = [Win.Front]::SetForegroundWindow($face.MainWindowHandle); Start-Sleep 1
+          "In front: $front, $([Win.Front]::GetForegroundWindow() -eq $face.MainWindowHandle)"
           $n = Reloads
           Click "Hat enabled"
           for ($i = 0; $i -lt 20 -and (Reloads) -eq $n; $i++) { Start-Sleep 1 }
@@ -262,9 +289,19 @@ jobs:
           $keys = @(Lines | Select-Object -Skip $all | Where-Object { $_ -like "*Override `$costume_mods*" }).Trim() -join "; "
           Write-Host "::notice::show or hide, pressed twice: $keys"
           if ($keys -notlike "*1.0 -> 0.0*0.0 -> 1.0*") { throw "the second press did not show the mods again: $keys" }
-          $app.Refresh()
-          if ($app.MainWindowTitle -ne "ZZZ Mod Configurator") { throw "the window kept the title '$($app.MainWindowTitle)'" }
+          $face.Refresh()
+          if ($face.MainWindowTitle -ne "ZZZ Mod Configurator") { throw "the window kept the title '$($face.MainWindowTitle)'" }
           Write-Host "::notice::the game behind the app loaded a changed mod by itself"
+          # The same while the game is in front, which only an administrator's app can do.
+          $gw = (Get-Process "ZenlessZoneZero").MainWindowHandle
+          [Win.Front]::SetForegroundWindow($gw) | Out-Null; Start-Sleep 2
+          if ([Win.Front]::GetForegroundWindow() -ne $gw) { throw "the game is not in front" }
+          $n = Reloads
+          Click "Hat disabled"
+          for ($i = 0; $i -lt 20 -and (Reloads) -eq $n; $i++) { Start-Sleep 1 }
+          if ((Reloads) -ne $n + 1) { throw "the game in front loaded the mods $((Reloads) - $n) times after a change" }
+          if ([Win.Front]::GetForegroundWindow() -ne $gw) { throw "the game lost the front" }
+          Write-Host "::notice::the game in front loaded a changed mod by itself"
           Stop-Process $app; Start-Sleep 3
           $app = Start-Process "dist\ZZZ Mod Configurator.exe" -ArgumentList "-no-window", "-data", "`"$t\app\data`"" -RedirectStandardOutput "$t\url.txt" -PassThru
           Start-Sleep 5

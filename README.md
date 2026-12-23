@@ -85,6 +85,10 @@ Two things are set in `d3dx.ini`, and both have a switch in Settings, Game:
   that was started before this was set has to be started once more. The buttons under **Play** press F10 (load the mods again) and
   F6 (show or hide all character mods).
 
+Windows does not let a normal program send keys to the game, which runs as administrator. So the app can load changes only while
+its own window is in front. **Run as administrator** in Settings, General lifts that: a finished download then loads while you play.
+Windows asks for permission at every start of the app. The app's window itself keeps normal rights, so dropping files on it works.
+
 ## Update
 
 From version 2.7.0 on, the app updates itself. It looks at the [releases](https://github.com/fgxdu00/zzz-mod-configurator/releases)

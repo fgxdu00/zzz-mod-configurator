@@ -29,7 +29,7 @@ input[type=text], input[type=search] {
   background: var(--panel); border: 1px solid var(--line); border-bottom-color: #ffffff60; border-radius: 5px; padding: 5px 10px; min-width: 0;
 }
 input[type=text]:focus, input[type=search]:focus { outline: none; background: var(--bg); border-bottom-color: var(--accent); box-shadow: 0 1px 0 var(--accent); }
-input[type=checkbox] { accent-color: var(--accent); width: 17px; height: 17px; margin: 0; }
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 17px; height: 17px; margin: 0; }
 ::placeholder { color: var(--dim); }
 .dim { color: var(--dim); }
 .bad { color: var(--bad); }

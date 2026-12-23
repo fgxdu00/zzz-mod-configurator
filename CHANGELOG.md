@@ -2,6 +2,11 @@
 
 The text under a version becomes the text of its release, and the app shows it in Settings, Updates.
 
+## 2.7.3
+
+- **Run as administrator**, a new choice in Settings, General: mods that finish downloading and other changes then load in the game while you play. The app runs as a regular user unless you switch this on
+- A click next to the window for editing a preset closes it. If something was changed, the app asks first
+
 ## 2.7.2
 
 - **Show or hide mods** (F6) works both ways again: a second press brings them back

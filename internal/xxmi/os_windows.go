@@ -47,6 +47,9 @@ func setTimes(path string, i os.FileInfo) error {
 	return windows.SetFileTime(f, &c, nil, &w)
 }
 
+// Admin tells if the app runs as administrator.
+func Admin() bool { return windows.GetCurrentProcessToken().IsElevated() }
+
 func running(exe string) bool { return process(exe) != 0 }
 
 // process finds a running program by its file name. Zero means that it is not running.

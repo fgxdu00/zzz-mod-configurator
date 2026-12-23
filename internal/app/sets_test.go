@@ -79,7 +79,7 @@ func TestReload(t *testing.T) {
 	var state atomic.Value
 	state.Store(xxmi.GameState{Running: true, Minimized: true})
 	a.game.look = func() xxmi.GameState { return state.Load().(xxmi.GameState) }
-	a.game.press = func(f int) error {
+	a.game.press = func(f int, _ bool) error {
 		if tries.Add(1) == 1 {
 			return xxmi.ErrNotInFront // the user looks at another window at first
 		}
@@ -458,7 +458,7 @@ func TestReloadAfterDownload(t *testing.T) {
 	var front atomic.Bool
 	var pressed atomic.Int32
 	a.game.look = func() xxmi.GameState { return xxmi.GameState{Running: true} }
-	a.game.press = func(f int) error {
+	a.game.press = func(f int, _ bool) error {
 		if !front.Load() {
 			return xxmi.ErrNotInFront
 		}

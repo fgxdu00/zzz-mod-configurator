@@ -9,7 +9,7 @@ import { startUpdates } from "./newversion.js";
 import { view } from "./viewer.js";
 import { addMod } from "./add.js";
 import { checkAtStart, checkButton, followMods, hasUpdate, isOwn, modID, newsButtons, wanted, update, updateButton, updateTag, versionNote } from "./updates.js";
-import { $, main, dialog, el, icon, api, mentioned } from "./ui.js";
+import { $, main, dialog, el, icon, api, leaveDialog, mentioned, outside } from "./ui.js";
 
 const toastBox = $("#toast");
 
@@ -108,7 +108,7 @@ export async function go(view, cat) {
 }
 
 function back() {
-  if (dialog.open) dialog.close(); else if (step > 0) history.back(); else if (state.mod) guard(go)(state.view);
+  if (dialog.open) leaveDialog(); else if (step > 0) history.back(); else if (state.mod) guard(go)(state.view);
 }
 function forward() { if (!dialog.open) history.forward(); }
 
@@ -833,6 +833,18 @@ export function show(small, title, body, footer, done) {
 export const ask = (title, text, yes) => new Promise((done) =>
   show(true, title, el("p", {}, text), (close) => [el("button", { onclick: () => close(false) }, "Cancel"),
     el("button", { class: "main", onclick: () => close(true) }, yes)], (v) => done(Boolean(v))));
+
+// Asks on top of an open dialog, which stays as it is behind the question.
+export const askOver = (title, text, yes, no) => new Promise((done) => {
+  let answer = false, pressed = false;
+  const close = (v) => { answer = v; box.close(); };
+  const box = el("dialog", { class: "small", "aria-labelledby": "ot", onclose: () => { box.remove(); done(answer); },
+    onpointerdown: (e) => { pressed = outside(e, box); }, onclick: (e) => { if (pressed && outside(e, box)) close(false); } },
+  el("header", {}, el("h2", { id: "ot" }, title)), el("div", { class: "body" }, el("p", {}, text)),
+  el("footer", {}, el("button", { onclick: () => close(false) }, no), el("button", { class: "main", onclick: () => close(true) }, yes)));
+  document.body.append(box);
+  box.showModal();
+});
 
 // Shows what a change does to the files and saves it after a yes.
 async function review(changes, after) {

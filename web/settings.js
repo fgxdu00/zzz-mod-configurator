@@ -25,7 +25,7 @@ const part = (title, ...rest) => el("div", { class: "setting" }, el("h3", {}, ti
 const tick = (text, checked, run) => el("label", { class: "check" }, el("input", { type: "checkbox", checked, onchange: guard((e) => run(e.target.checked)) }), text);
 
 async function general() {
-  const { settings, dataDir } = await api("settings");
+  const { settings, dataDir, isAdmin } = await api("settings");
   const dir = el("input", { type: "text", value: settings.modsDir, "aria-label": "Mods folder", placeholder: "Paste the path of your mod manager or Mods folder" });
   return [
     el("form", {
@@ -36,9 +36,21 @@ async function general() {
     }, el("h3", {}, "Mods folder"), el("div", { class: "line" }, dir, el("button", { class: "main" }, "Use this folder")),
       el("p", { class: "dim" }, "The app only changes .ini files inside this folder. Enabling or disabling a mod renames its folder, the same way FlairX does it.")),
     part("Pictures", tick("Blur pictures of mods marked NSFW", settings.blurNsfw, async (on) => { await api("blur", { on }); state.blur = on; })),
+    rights(Boolean(settings.admin), isAdmin),
     part("App data", el("p", { class: "dim" }, "Settings, presets, history and backups are in " + dataDir),
       el("div", {}, el("button", { onclick: guard(() => api("open", { what: "data" })) }, "Open folder"))),
   ];
+}
+
+function rights(admin, now) {
+  const choice = (text, value) => el("label", { class: "check" }, el("input", { type: "radio", name: "rights", checked: admin === value, onchange: guard(async () => {
+    await api("admin", { on: value });
+    if (value !== now && await ask("Restart the app now?", value ? "It runs as administrator from the next start. Windows then asks for permission every time you open the app." : "It runs as a regular user from the next start.", "Restart") && await leave()) await api("restart", {});
+    else await render();
+  }) }), text);
+  return part("Rights", choice("Run as a regular user", false), choice("Run as administrator", true),
+    el("p", { class: "dim" }, "As administrator, the app loads finished downloads and other changes in the game while you play. Windows does not let a regular user\u2019s app do that, so then they load when you open the app\u2019s window. Windows asks for permission at every start."),
+    admin !== now ? el("p", { class: "dim" }, now ? "The app runs as administrator right now." : "The app runs as a regular user right now.") : null);
 }
 
 function downloads(s) {

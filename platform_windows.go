@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -31,8 +32,11 @@ func single(data string) (func(), error) {
 		return nil, err
 	}
 	h, err := windows.CreateMutex(nil, false, name)
-	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-		windows.CloseHandle(h)
+	// Access is denied if the other one runs as administrator.
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		if h != 0 {
+			windows.CloseHandle(h)
+		}
 		return nil, errors.New("The app is already open.")
 	}
 	if err != nil {
@@ -43,6 +47,9 @@ func single(data string) (func(), error) {
 
 // openTarget opens a folder in Explorer or a web page in the default browser.
 func openTarget(target string) error {
+	if admin() && openAsUser(target) == nil {
+		return nil
+	}
 	verb, _ := windows.UTF16PtrFromString("open")
 	t, err := windows.UTF16PtrFromString(target)
 	if err != nil {
@@ -53,6 +60,30 @@ func openTarget(target string) error {
 
 // window shows the app until its window is closed or quit is closed.
 func window(url, data string, quit <-chan struct{}) error {
+	if admin() {
+		if err := windowAsUser(url, data, quit); err != errNoWindow {
+			return err
+		}
+	}
+	err := show(url, data, quit)
+	if err == errNoWebView {
+		return browser(url, quit)
+	}
+	return err
+}
+
+var errNoWebView = errors.New("this PC has no WebView2")
+
+// showOnly is the process that only has the window.
+func showOnly(url, data string) {
+	if err := show(url, data, nil); err == errNoWebView {
+		os.Exit(noWebView)
+	} else if err != nil {
+		os.Exit(1)
+	}
+}
+
+func show(url, data string, quit <-chan struct{}) error {
 	profile, err := filepath.Abs(data)
 	if err != nil {
 		return err
@@ -65,7 +96,7 @@ func window(url, data string, quit <-chan struct{}) error {
 		},
 	})
 	if w == nil {
-		return browser(url, quit)
+		return errNoWebView
 	}
 	defer w.Destroy()
 	darkTitle(uintptr(w.Window()))
@@ -89,10 +120,12 @@ func darkTitle(hwnd uintptr) {
 
 // browser is used on the rare PC without Microsoft's WebView2 component.
 func browser(url string, quit <-chan struct{}) error {
-	cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err := cmd.Start(); err != nil {
-		return err
+	if !admin() || startAsUser("rundll32.exe", "url.dll,FileProtocolHandler", url) != nil {
+		cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
 	}
 	closed := make(chan struct{})
 	go func() {

@@ -1,6 +1,6 @@
 // Presets: named choices of mods, to switch between with one click.
-import { $, api, el, icon, main } from "./ui.js";
-import { ask, dropMenu, go, guard, leave, load, picture, render, renderPane, show, state, toast } from "./app.js";
+import { $, api, el, icon, main, whenOutside } from "./ui.js";
+import { ask, askOver, dropMenu, go, guard, leave, load, picture, render, renderPane, show, state, toast } from "./app.js";
 import { refreshBadges } from "./browse.js";
 import { inGame } from "./play.js";
 
@@ -123,12 +123,21 @@ async function edit(s) {
   }
   const set = (keys) => { picked.clear(); keys.forEach((k) => picked.add(k)); fill(); };
   fill();
-  let saved;
+  // Closing without saving asks first, if something would be lost.
+  const as = () => name.value.trim() + "\n" + [...picked].sort().join("\n"), before = as();
+  let saved, asking = false;
+  const quit = async (close) => {
+    if (asking) return;
+    asking = true;
+    const yes = as() === before || await askOver("Discard your changes?", s ? "What you changed in \u201c" + s.name + "\u201d is not saved yet." : "This preset is not saved yet.", "Discard", "Keep editing");
+    asking = false;
+    if (yes) close(false);
+  };
   const yes = await new Promise((done) => {
-    show(false, s ? "Edit preset" : "New preset", [el("div", { class: "line wide" }, name),
+    const shut = show(false, s ? "Edit preset" : "New preset", [el("div", { class: "line wide" }, name),
       el("div", { class: "picks" }, search, el("button", { onclick: () => set(state.mods.filter((m) => m.active).map((m) => m.key)) }, "Enabled now"),
         el("button", { onclick: () => set([]) }, "None"), el("span", { class: "grow" }), count), body, wrong],
-    (close) => [el("button", { onclick: () => close(false) }, "Cancel"), el("button", { class: "main", onclick: async () => {
+    (close) => [el("button", { onclick: () => quit(close) }, "Cancel"), el("button", { class: "main", onclick: async () => {
       // Mods that are missing now stay in the preset, in case they come back.
       const lost = s ? s.mods.filter((x) => !state.mods.some((m) => m.key === x.key)).map((x) => x.key) : [];
       try { saved = await api("sets/save", { id: s?.id || "", name: name.value, mods: [...picked, ...lost] }); close(true); } catch (e) {
@@ -137,8 +146,10 @@ async function edit(s) {
         name.focus({ preventScroll: true });
       }
     } }, "Save")], done);
+    whenOutside(() => quit(shut), true);
     if (!s) name.focus();
   });
+  whenOutside(null);
   if (!yes) return;
   await learnSets();
   const now = sets.find((x) => x.id === saved.id);

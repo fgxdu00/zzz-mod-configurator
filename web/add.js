@@ -1,5 +1,5 @@
 // Adds mods from the user's own files: an archive, a folder or loose files, picked or dropped.
-import { api, dialog, el, icon, mentioned } from "./ui.js";
+import { api, dialog, el, icon, mentioned, whenOutside } from "./ui.js";
 import { guard, leave, show, state } from "./app.js";
 import { enableNew, folderNames, keptText, size, watch } from "./browse.js";
 
@@ -47,13 +47,6 @@ const pickFolder = (use) => pick({ webkitdirectory: true }, (files) => {
 
 /* ---------- the window ---------- */
 
-// A click next to the window closes it. The press has to start there too, so that selecting
-// text and letting go outside does not.
-let closeOutside = null, pressed = false;
-const outside = (e) => { const r = dialog.getBoundingClientRect(); return e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
-dialog.addEventListener("pointerdown", (e) => { pressed = e.button === 0 && outside(e); });
-dialog.addEventListener("click", (e) => { if (pressed && outside(e)) closeOutside?.(); pressed = false; });
-
 // Asks for files first. With old, the mod becomes the newer version of that one.
 export async function addMod(old) {
   const items = await new Promise((done) => {
@@ -65,9 +58,10 @@ export async function addMod(old) {
       el("p", { class: "dim" }, "zip, 7z, rar, tar or the unpacked mod. For a folder, Windows may ask whether to upload the files. They only go into this app, and yours stay where they are.")),
     (shut) => [el("button", { onclick: () => shut(null) }, "Cancel")], done);
     dropInto = use;
-    closeOutside = () => close(null);
+    whenOutside(() => close(null));
   });
-  dropInto = closeOutside = null;
+  dropInto = null;
+  whenOutside(null);
   if (items) await addItems(items, old);
 }
 
@@ -147,9 +141,9 @@ async function form(item, old, count) {
   });
   fillOld();
   ready();
-  closeOutside = () => { if (!running) shut(false); }; // not in the middle of copying
+  whenOutside(() => { if (!running) shut(false); }); // not in the middle of copying
   const yes = await added;
-  closeOutside = null;
+  whenOutside(null);
   if (!yes) { stop = true; if (running) api("add/cancel", { id: running }).catch(() => {}); }
   return yes;
 }

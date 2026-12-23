@@ -2,6 +2,16 @@
 export const $ = (s, r = document) => r.querySelector(s);
 export const main = $("#main"), dialog = $("#dialog");
 
+// A click next to the dialog closes it, if that is asked for. The press has to start there too, so
+// that selecting text and letting go outside does not. With every, the Esc key and "back" run it as well.
+let leaving = null, everyWay = false, pressed = false;
+export function whenOutside(run, every = false) { leaving = run; everyWay = every; }
+export function leaveDialog() { if (everyWay) leaving(); else dialog.close(); }
+export const outside = (e, d) => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+dialog.addEventListener("pointerdown", (e) => { pressed = e.button === 0 && outside(e, dialog); });
+dialog.addEventListener("click", (e) => { if (pressed && outside(e, dialog)) leaving?.(); pressed = false; });
+dialog.addEventListener("keydown", (e) => { if (everyWay && e.key === "Escape") { e.preventDefault(); leaving(); } });
+
 // Builds an element. Text always goes in as text, never as HTML.
 export function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag);

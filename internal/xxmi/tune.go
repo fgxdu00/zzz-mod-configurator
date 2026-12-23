@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -14,7 +15,10 @@ import (
 // it just for that moment, or whatever is typed in the app would also work as mod hotkeys.
 const KeyTitle = "ZZZ Mod Configurator sends a key to the game"
 
-// ErrNotInFront says that the app's window is not the active one, so no key can be sent.
+// Window is the process that has the app's window, if it is not this one.
+var Window atomic.Uint32
+
+// ErrNotInFront says that no key can be sent now, because of the window that is in front.
 var ErrNotInFront = errors.New("the app's window is not in front")
 
 // GameState tells what the game is doing.

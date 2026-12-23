@@ -10,7 +10,8 @@ let loader = null, open = false;
 export function inGame() {
   if (!loader?.own) return " Press F10 in game.";
   if (!loader.playing.running) return "";
-  if (!loader.reload || !loader.listens || loader.playing.minimized) return " Press F10 in game.";
+  if (!loader.reload || (!loader.listens && !loader.admin) || loader.playing.minimized) return " Press F10 in game.";
+  if (!loader.listens) return " It loads when you go back to the game.";
   return " The game is loading it.";
 }
 
@@ -37,6 +38,9 @@ export function startPlay() {
   $("#hide").addEventListener("click", guard(async () => { await api("game", { reload: false }); toast("Character mods are switched in the game. Press it again to switch them back."); }));
 }
 
+// Windows does not ask again if the app itself runs as administrator.
+const permission = () => (loader.admin ? "" : " Windows asks for permission first.");
+
 async function play() {
   if (!(await leave())) return;
   if (!loader.own) {
@@ -46,12 +50,12 @@ async function play() {
     await render();
   }
   await api("play", {});
-  toast(loader.skip ? "The game is starting. Windows asks for permission first." : "XXMI is opening. Windows asks for permission first. Then press Start in its window.");
+  toast(loader.skip ? "The game is starting." + permission() : "XXMI is opening." + permission() + " Then press Start in its window.");
 }
 
 async function update() {
   await api("play", { update: true });
-  toast("XXMI is opening to update itself. Windows asks for permission first.");
+  toast("XXMI is opening to update itself." + permission());
 }
 
 // What would be copied from a folder, in words.
@@ -152,7 +156,7 @@ export async function loaderSettings() {
     }), "Skip XXMI launcher"),
     el("p", { class: "dim" }, "On: Play starts the game right away. If XXMI found an update the last time, it asks about it first. Off: the XXMI window opens, updates itself and starts the game when you press Start."),
     el("label", { class: "check" }, el("input", { type: "checkbox", checked: l.reload, onchange: guard(async (e) => { await api("xxmi/tune", { reload: e.target.checked }); await refreshLoader(); }) }), "Load changes in the running game by itself"),
-    el("p", { class: "dim" }, "When you change mods here while the game is running, the app presses F10 for you. The game must not be minimized."
+    el("p", { class: "dim" }, "When you change mods here while the game is running, the app presses F10 for you. " + (l.admin ? "The app runs as administrator, so this also works while you play." : "As a regular user it can do that only while its own window is in front. To load mods while you play, let it run as administrator in Settings, General.") + " The game must not be minimized."
       + (l.playing.running && l.own && !l.listens ? " This works after the next start of the game." : "")),
     el("label", { class: "check" }, el("input", { type: "checkbox", checked: l.cache, onchange: guard(async (e) => { await api("xxmi/tune", { cache: e.target.checked }); await refreshLoader(); }) }), "Keep a shader cache"),
     el("p", { class: "dim" }, "Sets cache_shaders in d3dx.ini, so mods stutter less while they load. It counts from the next start of the game."),

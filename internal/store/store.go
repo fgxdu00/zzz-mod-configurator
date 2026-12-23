@@ -23,6 +23,7 @@ type Settings struct {
 
 	SkipLauncher bool `json:"skipLauncher,omitempty"` // start the game without the window of XXMI
 	NoCache      bool `json:"noCache,omitempty"`      // the mod loader does not keep the shaders it made
+	Admin        bool `json:"admin,omitempty"`        // run as administrator, to reach the game while it is in front
 	NoReload     bool `json:"noReload,omitempty"`     // changes are not loaded by themselves in a running game
 
 	BrowseSort string `json:"browseSort,omitempty"`

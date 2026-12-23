@@ -17,6 +17,7 @@ var (
 	getWindowText = user32.NewProc("GetWindowTextW")
 	setWindowText = user32.NewProc("SetWindowTextW")
 	sendInput     = user32.NewProc("SendInput")
+	keyState      = user32.NewProc("GetAsyncKeyState")
 )
 
 // The callback is made once, because Go cannot free one.
@@ -68,10 +69,10 @@ const seen = 250 * time.Millisecond
 
 var pressing sync.Mutex
 
-// Press presses a function key, 1 to 12, so that the mod loader in the game sees it. The game stays
-// where it is. The app's window has to be the active one: Windows does not let a normal program send
-// keys to the game itself, which runs with administrator rights.
-func Press(f int) error {
+// Press presses a function key, 1 to 12, so that the mod loader in the game sees it. Either the app's
+// window or the game has to be in front. Windows lets only an administrator send keys to the game,
+// which runs with such rights itself. An old game was started before the loader knew the app's title.
+func Press(f int, old bool) error {
 	if f < 1 || f > 12 {
 		return errors.New("there is no such key")
 	}
@@ -80,7 +81,22 @@ func Press(f int) error {
 	w := windows.GetForegroundWindow()
 	var pid uint32
 	windows.GetWindowThreadProcessId(w, &pid)
-	if w == 0 || pid != windows.GetCurrentProcessId() {
+	switch {
+	case w == 0:
+		return ErrNotInFront
+	case pid == windows.GetCurrentProcessId() || pid == Window.Load():
+		if old {
+			return ErrNotInFront
+		}
+	case Admin() && pid == process(GameExe):
+		// With Shift or the like held down, as while playing, it would be another hotkey.
+		for _, k := range []uintptr{windows.VK_SHIFT, windows.VK_CONTROL, windows.VK_MENU, windows.VK_LWIN, windows.VK_RWIN} {
+			if r, _, _ := keyState.Call(k); r&0x8000 != 0 {
+				return ErrNotInFront
+			}
+		}
+		return tap(f)
+	default:
 		return ErrNotInFront
 	}
 	var title [256]uint16
@@ -96,6 +112,11 @@ func Press(f int) error {
 	// The loader only looks at the keys while the title is there. It has to see the key up before and
 	// after, or it takes the next press for the same one and does nothing.
 	time.Sleep(seen)
+	defer time.Sleep(seen)
+	return tap(f)
+}
+
+func tap(f int) error {
 	k := keyInput{kind: 1, vk: uint16(windows.VK_F1 + f - 1), scan: uint16(0x3B + f - 1)}
 	if f > 10 {
 		k.scan = uint16(0x57 + f - 11)
@@ -111,11 +132,7 @@ func Press(f int) error {
 	}
 	time.Sleep(seen)
 	k.flag = 2 // up
-	if err := send(); err != nil {
-		return err
-	}
-	time.Sleep(seen)
-	return nil
+	return send()
 }
 
 // Drives lists the disks that are built in.

@@ -202,7 +202,7 @@ func (s *Server) routes() http.Handler {
 	})
 	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		v, err := a.Store.Settings()
-		reply(w, map[string]any{"settings": v, "dataDir": a.Store.Dir}, err)
+		reply(w, map[string]any{"settings": v, "dataDir": a.Store.Dir, "isAdmin": xxmi.Admin()}, err)
 	})
 
 	mux.HandleFunc("GET /api/xxmi", func(w http.ResponseWriter, r *http.Request) {
@@ -274,6 +274,7 @@ func (s *Server) routes() http.Handler {
 			}
 		}
 	}
+	mux.HandleFunc("POST /api/restart", restart(func() error { return nil }))
 	mux.HandleFunc("POST /api/update", restart(s.Update.Apply))
 	mux.HandleFunc("POST /api/update/back", restart(s.Update.Return))
 	mux.HandleFunc("POST /api/update/check", post(func(none) (any, error) { return none{}, s.Update.Check(context.Background()) }))
@@ -316,6 +317,14 @@ func (s *Server) routes() http.Handler {
 	}))
 	mux.HandleFunc("POST /api/folder", post(func(in struct{ Dir string }) (any, error) {
 		return none{}, a.SetFolder(in.Dir)
+	}))
+	mux.HandleFunc("POST /api/admin", post(func(in struct{ On bool }) (any, error) { // counts from the next start
+		v, err := a.Store.Settings()
+		if err != nil {
+			return nil, err
+		}
+		v.Admin = in.On
+		return none{}, a.Store.SaveSettings(v)
 	}))
 	mux.HandleFunc("POST /api/blur", post(func(in struct{ On bool }) (any, error) {
 		v, err := a.Store.Settings()

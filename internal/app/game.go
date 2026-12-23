@@ -16,7 +16,7 @@ const (
 
 type game struct {
 	look  func() xxmi.GameState
-	press func(f int) error
+	press func(f int, old bool) error
 
 	mu      sync.Mutex
 	timer   *time.Timer
@@ -43,8 +43,8 @@ func (a *App) changed() {
 	g.timer = time.AfterFunc(settle, func() { a.reload(since) })
 }
 
-// reload presses the key as soon as it can reach the game: the app has to be the active window, and
-// the game must not be minimized. Until then it waits, as long as the game runs.
+// reload presses the key as soon as it can reach the game: the app has to be the active window, or the
+// game itself if the app runs as administrator, and the game must not be minimized. Until then it waits, as long as the game runs.
 func (a *App) reload(since time.Time) {
 	g := &a.game
 	set, err := a.Store.Settings()
@@ -54,12 +54,12 @@ func (a *App) reload(since time.Time) {
 	if !g.waiting {
 		return
 	}
-	if err != nil || set.NoReload || !samePath(set.ModsDir, a.XXMI.Mods()) || !state.Running || g.old {
+	if err != nil || set.NoReload || !samePath(set.ModsDir, a.XXMI.Mods()) || !state.Running || g.old && !xxmi.Admin() {
 		g.waiting = false
 		return
 	}
 	if !state.Minimized {
-		if err := g.press(reloadKey); !errors.Is(err, xxmi.ErrNotInFront) {
+		if err := g.press(reloadKey, g.old); !errors.Is(err, xxmi.ErrNotInFront) {
 			g.waiting = false
 			return
 		}
@@ -86,10 +86,10 @@ func (a *App) PressInGame(reload bool) error {
 		return errors.New("the game was started before this version of the app. Start it again once, or press the key in game")
 	}
 	if !reload {
-		return g.press(modsKey)
+		return g.press(modsKey, false)
 	}
 	g.waiting = false
-	return g.press(reloadKey)
+	return g.press(reloadKey, false)
 }
 
 // tune sets the loader's options while XXMI is not busy with the same file.

@@ -20,7 +20,9 @@ func Game() GameState {
 	return GameState{Running: os.Getenv("ZMC_GAME") != "", Minimized: os.Getenv("ZMC_GAME") == "minimized"}
 }
 
-func Press(f int) error { return nil }
+func Admin() bool { return os.Getenv("ZMC_ADMIN") != "" }
+
+func Press(f int, old bool) error { return nil }
 
 func Drives() []Drive {
 	return []Drive{{Path: `C:\`, Name: "Test disk", Free: 60e9, Total: 335e9}, {Path: `F:\`, Free: 188e9, Total: 466e9}}

@@ -43,6 +43,7 @@ type Loader struct {
 	Cache     bool           `json:"cache"`  // the mod loader keeps the shaders it made
 	Reload    bool           `json:"reload"` // changes are loaded in the running game
 	Playing   xxmi.GameState `json:"playing"`
+	Admin     bool           `json:"admin"`   // the app can load changes while the game is in front
 	Listens   bool           `json:"listens"` // the running game hears the app
 	Job       *Job           `json:"job"`
 }
@@ -58,7 +59,7 @@ func (a *App) Loader() (*Loader, error) {
 	}
 	h, s := a.XXMI, &a.setup
 	l := &Loader{Dir: h.Dir, Mods: h.Mods(), Installed: h.Installed(), Own: samePath(set.ModsDir, h.Mods()),
-		Versions: h.Versions(), Game: h.GameDir(), Skip: set.SkipLauncher, Cache: !set.NoCache, Reload: !set.NoReload, Playing: a.game.look()}
+		Versions: h.Versions(), Game: h.GameDir(), Skip: set.SkipLauncher, Cache: !set.NoCache, Reload: !set.NoReload, Playing: a.game.look(), Admin: xxmi.Admin()}
 	if l.Installed {
 		a.tune(set.NoCache, l.Playing) // what fails now is tried again the next time
 	}

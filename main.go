@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/fgxdu00/zzz-mod-configurator/internal/app"
@@ -47,13 +48,42 @@ func main() {
 	site := flag.String("site", "", "address of a test server to use instead of GameBanana")
 	releases := flag.String("releases", "", "address of a test server to use instead of GitHub")
 	headless := flag.Bool("no-window", false, "print the address instead of opening a window")
+	// The app passes these to itself.
+	show := flag.String("show", "", "only show the window, for this address")
+	asked := flag.Bool("asked", false, "do not ask for administrator rights again")
+	again := flag.Bool("restarted", false, "wait for the window of the version before")
 	flag.Parse()
 
 	place, err := place() // before an update renames this file
+	if err == nil && *data == "" {
+		*data, err = dataDir()
+	}
 	if err == nil {
-		var again bool
-		if again, err = run(place, *mods, *data, *addr, *site, *releases, *headless); err == nil && again {
-			err = restart(place.Target)
+		*data, err = filepath.Abs(*data)
+	}
+	if err == nil && *show != "" {
+		showOnly(*show, *data)
+		return
+	}
+	if err == nil {
+		wait := *again || os.Getenv(restarted) != ""
+		what := asAdmin
+		for what == asAdmin && err == nil {
+			what, err = run(place, *mods, *data, *addr, *site, *releases, *headless, *asked, wait)
+			if what == asAdmin && err == nil {
+				// The data folder is given, because an administrator may write where the user can't.
+				args := append(ownArgs(), "-asked", "-data", *data)
+				if wait {
+					args = append(args, "-restarted")
+				}
+				if elevate(place.Target, args) == nil {
+					return
+				}
+				*asked = true // the answer was no: go on without
+			}
+		}
+		if err == nil && what != closed {
+			err = restart(place.Target, what == noAdmin)
 		}
 	}
 	if err != nil {
@@ -62,30 +92,38 @@ func main() {
 	}
 }
 
-// run shows the app until it is closed. It returns true when a new version took its place
-// and should be started.
-func run(place update.Place, mods, data, addr, site, releases string, headless bool) (again bool, err error) {
-	if data == "" {
-		if data, err = dataDir(); err != nil {
-			return false, err
-		}
-	}
-	if data, err = filepath.Abs(data); err != nil {
-		return false, err
-	}
+// next says what to do when run returns.
+type next int
+
+const (
+	closed  next = iota
+	again        // start the app, or a new version that took its place
+	noAdmin      // the same, without the administrator rights that this process has
+	asAdmin      // start it as administrator
+)
+
+// run shows the app until it is closed.
+func run(place update.Place, mods, data, addr, site, releases string, headless, asked, wait bool) (next, error) {
 	st, err := store.Open(data)
 	if err != nil {
-		return false, fmt.Errorf("the data folder %s cannot be used: %w", data, err)
+		return closed, fmt.Errorf("the data folder %s cannot be used: %w", data, err)
 	}
 	release, err := single(data)
 	if err != nil {
-		return false, err
+		return closed, err
 	}
 	defer release()
-	if place.Ready() && place.Apply() == nil { // else this version still works
-		return true, nil
+	set, err := st.Settings()
+	if err != nil {
+		return closed, err
 	}
-	if os.Getenv(restarted) != "" {
+	if set.Admin && !admin() && !asked && !headless {
+		return asAdmin, nil
+	}
+	if place.Ready() && place.Apply() == nil { // else this version still works
+		return again, nil
+	}
+	if wait {
 		waitForWindow(data)
 	}
 	go place.Clean()
@@ -96,7 +134,7 @@ func run(place update.Place, mods, data, addr, site, releases string, headless b
 	}
 	if mods != "" {
 		if err := a.SetFolder(mods); err != nil {
-			return false, err
+			return closed, err
 		}
 	}
 	a.Recover()
@@ -105,14 +143,14 @@ func run(place update.Place, mods, data, addr, site, releases string, headless b
 	defer a.Close()
 	ui, err := fs.Sub(web, "web")
 	if err != nil {
-		return false, err
+		return closed, err
 	}
 	news := update.New(place, st, releases)
 	quit := make(chan struct{})
 	s := &server.Server{App: a, UI: ui, Open: openTarget, Update: news, Quit: func() { close(quit) }}
 	url, err := s.Listen(addr)
 	if err != nil {
-		return false, err
+		return closed, err
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -120,14 +158,17 @@ func run(place update.Place, mods, data, addr, site, releases string, headless b
 	if headless {
 		fmt.Println(url)
 		<-quit
-		return true, nil
+		return again, nil
 	}
 	err = window(url, data, quit)
 	select {
 	case <-quit:
-		return true, err
+		if now, e := st.Settings(); e == nil && set.Admin && !now.Admin && admin() {
+			return noAdmin, err
+		}
+		return again, err
 	default:
-		return false, err
+		return closed, err
 	}
 }
 
@@ -146,8 +187,16 @@ func place() (update.Place, error) {
 	return update.At(exe, version()), nil
 }
 
-func restart(exe string) error {
-	cmd := exec.Command(exe, os.Args[1:]...)
+// ownArgs are the arguments that the user gave. An older version does not know the others.
+func ownArgs() []string {
+	return slices.DeleteFunc(slices.Clone(os.Args[1:]), func(a string) bool { return a == "-asked" || a == "-restarted" })
+}
+
+func restart(exe string, asUser bool) error {
+	if asUser && startAsUser(append([]string{exe, "-restarted"}, ownArgs()...)...) == nil {
+		return nil
+	}
+	cmd := exec.Command(exe, ownArgs()...)
 	cmd.Env = append(os.Environ(), restarted+"=1")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Start()

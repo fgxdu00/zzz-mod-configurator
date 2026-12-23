@@ -242,7 +242,7 @@ jobs:
           $app = Start-Process "dist\ZZZ Mod Configurator.exe" -ArgumentList "-data", "`"$t\app\data`"" -PassThru
           Start-Sleep 12; $face = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })[0]
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-          Add-Type -Name Front -Namespace Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();'
+          Add-Type -Name Front -Namespace Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
           $win = [System.Windows.Automation.AutomationElement]::FromHandle($face.MainWindowHandle)
           function Find($name) {
             foreach ($try in 1..15) {
@@ -279,7 +279,9 @@ jobs:
           Write-Host "::notice::the game behind the app loaded a changed mod by itself"
           # The same while the game is in front, which only an administrator's app can do.
           $gw = (Get-Process "ZenlessZoneZero").MainWindowHandle
-          [Win.Front]::SetForegroundWindow($gw) | Out-Null; Start-Sleep 2
+          # Windows lets a program bring another one to the front only right after a key press.
+          foreach ($up in 0, 2) { [Win.Front]::keybd_event(0x12, 0, $up, [UIntPtr]::Zero) }
+          "To the front: $gw, $([Win.Front]::SetForegroundWindow($gw))"; Start-Sleep 2; "In front: $([Win.Front]::GetForegroundWindow())"
           if ([Win.Front]::GetForegroundWindow() -ne $gw) { throw "the game is not in front" }
           $n = Reloads
           Click "Hat disabled"

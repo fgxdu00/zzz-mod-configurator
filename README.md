@@ -1,7 +1,19 @@
 # ZZZ Mod Configurator
 
 A Windows app that changes the settings of Zenless Zone Zero mods (ZZMI `.ini` mods).
-It never deletes any part of a mod.
+It keeps a backup of everything it changes or removes.
+
+## Download
+
+1. Get `ZZZ-Mod-Configurator-<version>.zip` from the [latest release](https://github.com/fgxdu00/zzz-mod-configurator/releases/latest).
+   The "Source code" files there are only for building the app yourself.
+2. Unpack it into a folder of its own where you can write files, not `Program Files`. The app keeps its settings, backups and XXMI next to itself.
+3. Open `ZZZ Mod Configurator.exe` and press **Set up XXMI**. To only edit the mods of another manager, paste its path in Settings instead.
+
+It runs on 64-bit Windows 10 and 11, with nothing else to install. The window needs Microsoft Edge WebView2, which is part of
+Windows 11; without it the app opens in the browser. The app is not signed, so Windows may say it does not know it.
+
+This is a fan project. It is not connected to HoYoverse, GameBanana or the makers of XXMI. Using mods is at your own risk.
 
 ## What it does
 
@@ -54,15 +66,10 @@ XXMI's settings. The other manager's folder is only read.
 XXMI and ZZMI, as it always does. That covers the loader. A mod whose model changed in a game update needs a new
 version from its author; the Mods page shows which mods have one.
 
-## Start
-
-Open `ZZZ Mod Configurator.exe` and press **Set up XXMI**. To only edit the mods of another manager, paste its path in Settings instead.
-The window needs Microsoft Edge WebView2, which is part of Windows 11. Without it the app opens in the browser.
-
 ## Update
 
 Put the new `ZZZ Mod Configurator.exe` into `data\update`, also while the app is open. The app then shows
-**Restart to update**, or takes the new version at its next start. There is always one app file.
+**Restart to update**, or takes the new version at its next start. With the app closed, you can also just replace the file. Keep the `data` and `XXMI` folders. There is always one app file.
 
 ## What it writes
 
@@ -73,7 +80,7 @@ Put the new `ZZZ Mod Configurator.exe` into `data\update`, also while the app is
 - Installing puts one new folder into `Mods\<Character>`, with the `mod.json` and pictures FlairX uses. New mods are
   disabled unless you tick the box. Programs and scripts in an archive are left out.
 - Updating takes the old folder out as a whole and keeps it in `data\kept`. Undoing an install does the same with the
-  new one. Removing a mod does it too. Nothing in there is ever deleted by the app; Settings shows its size.
+  new one. Removing a mod does it too. It stays there until you delete it, or choose in Settings, Backups how long to keep it.
 - Next to the app, in `data`: settings, presets, browsing history, and backups from before each save.
   Keep this folder.
 
@@ -104,3 +111,5 @@ To also test on copies of real mods: `ZMC_LAB=<folder with copies> go test ./int
 | `internal/xxmi` | installs and starts XXMI, copies mods into it |
 | `internal/update` | puts a new version in place of the old one |
 | `internal/server`, `web` | the window |
+
+The licenses of the libraries inside the app are in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

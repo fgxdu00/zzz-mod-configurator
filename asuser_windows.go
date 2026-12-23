@@ -24,9 +24,7 @@ var (
 	user32          = windows.NewLazySystemDLL("user32.dll")
 	postMessage     = user32.NewProc("PostMessageW")
 	allowForeground = user32.NewProc("AllowSetForegroundWindow")
-	advapi32        = windows.NewLazySystemDLL("advapi32.dll")
-	createWithToken = advapi32.NewProc("CreateProcessWithTokenW")
-	restrictToken   = advapi32.NewProc("CreateRestrictedToken")
+	createWithToken = windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateProcessWithTokenW")
 )
 
 func admin() bool { return xxmi.Admin() }
@@ -47,42 +45,26 @@ func elevate(exe string, args []string) error {
 	return windows.ShellExecute(0, verb, file, line, dir, windows.SW_SHOWNORMAL)
 }
 
-// userToken is the token of the desktop, which has the user's normal rights. Where the desktop
-// has more, it is the app's own one, reduced to that.
+// userToken is the token of the desktop, which has the user's normal rights.
 func userToken() (windows.Token, error) {
-	const access = windows.TOKEN_QUERY | windows.TOKEN_DUPLICATE | windows.TOKEN_ASSIGN_PRIMARY | windows.TOKEN_ADJUST_DEFAULT | windows.TOKEN_ADJUST_SESSIONID
-	var out windows.Token
-	if w := windows.GetShellWindow(); w != 0 {
-		var pid uint32
-		windows.GetWindowThreadProcessId(w, &pid)
-		if p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid); err == nil {
-			defer windows.CloseHandle(p)
-			var t windows.Token
-			if windows.OpenProcessToken(p, windows.TOKEN_QUERY|windows.TOKEN_DUPLICATE, &t) == nil {
-				defer t.Close()
-				if !t.IsElevated() {
-					return out, windows.DuplicateTokenEx(t, access, nil, windows.SecurityImpersonation, windows.TokenPrimary, &out)
-				}
-			}
-		}
+	var out, t windows.Token
+	w := windows.GetShellWindow()
+	if w == 0 {
+		return out, errors.New("there is no desktop")
 	}
-	var own windows.Token
-	if err := windows.OpenProcessToken(windows.CurrentProcess(), access, &own); err != nil {
-		return out, err
-	}
-	defer own.Close()
-	const luaToken = 4 // without the rights that make it an administrator's
-	if r, _, err := restrictToken.Call(uintptr(own), luaToken, 0, 0, 0, 0, 0, 0, uintptr(unsafe.Pointer(&out))); r == 0 {
-		return out, err
-	}
-	sid, err := windows.CreateWellKnownSid(windows.WinMediumLabelSid)
-	if err == nil {
-		label := windows.Tokenmandatorylabel{Label: windows.SIDAndAttributes{Sid: sid, Attributes: windows.SE_GROUP_INTEGRITY}}
-		err = windows.SetTokenInformation(out, windows.TokenIntegrityLevel, (*byte)(unsafe.Pointer(&label)), label.Size())
-	}
+	var pid uint32
+	windows.GetWindowThreadProcessId(w, &pid)
+	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
-		out.Close()
+		return out, err
 	}
+	defer windows.CloseHandle(p)
+	if err := windows.OpenProcessToken(p, windows.TOKEN_QUERY|windows.TOKEN_DUPLICATE, &t); err != nil {
+		return out, err
+	}
+	defer t.Close()
+	const access = windows.TOKEN_QUERY | windows.TOKEN_DUPLICATE | windows.TOKEN_ASSIGN_PRIMARY | windows.TOKEN_ADJUST_DEFAULT | windows.TOKEN_ADJUST_SESSIONID
+	err = windows.DuplicateTokenEx(t, access, nil, windows.SecurityImpersonation, windows.TokenPrimary, &out)
 	return out, err
 }
 

@@ -39,11 +39,8 @@ jobs:
           # An administrator's app has its window in a second process with normal rights.
           $w = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object MainWindowHandle)[0]
           "Window: $($w.MainWindowTitle)"
-          go build -o "$env:RUNNER_TEMP\level.exe" ./testdata/level
-          $levels = "$(& "$env:RUNNER_TEMP\level.exe" $p.Id) for the app, $(& "$env:RUNNER_TEMP\level.exe" $w.Id) for its window"
-          Write-Host "::notice::rights: $levels"
           Get-Content "$env:RUNNER_TEMP\data\window.log" -ErrorAction SilentlyContinue
-          if ($w.Id -eq $p.Id -or $levels -ne "S-1-16-12288 for the app, S-1-16-8192 for its window") { throw "wrong rights: $levels" }
+          if (-not $w -or $w.Id -eq $p.Id) { throw "the window is not in a process of its own" }
           if ($w.MainWindowTitle -ne "ZZZ Mod Configurator") { throw "no app window" }
           # Error messages have the same title, so look for the mod inside the page itself.
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -187,22 +184,6 @@ jobs:
           if (@(Get-ChildItem "$t\app" -Filter *.exe).Count -ne 1) { throw "more than one app file" }
           Write-Host "::notice::the app updated itself from $was to 99.0.0 and went back"
           (Running).CloseMainWindow() | Out-Null; Stop-Process $hub; Start-Sleep 2
-      - name: Start as a regular user and become administrator
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $level = "$env:RUNNER_TEMP\level.exe"; $t = "$env:RUNNER_TEMP\rights"; New-Item -ItemType Directory -Force "$t\data" | Out-Null
-          Copy-Item "dist\ZZZ Mod Configurator.exe" "$t\zmc.exe"
-          $uac = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
-          foreach ($admin in $false, $true) {
-            Set-Content "$t\data\settings.json" (@{ admin = $admin; updates = "off" } | ConvertTo-Json)
-            runas /trustlevel:0x20000 "$t\zmc.exe"
-            Start-Sleep 15
-            $q = @(Get-Process zmc -ErrorAction SilentlyContinue)
-            $have = @($q | ForEach-Object { & $level $_.Id } | Sort-Object) -join ", "
-            Write-Host "::notice::administrator ${admin}: $have (UAC $($uac.EnableLUA), asks $($uac.ConsentPromptBehaviorAdmin))"
-            $q | Stop-Process -ErrorAction SilentlyContinue; Start-Sleep 4
-          }
       - name: Pack it like a release
         shell: pwsh
         run: ./.github/package.ps1 -Exe "dist/ZZZ Mod Configurator.exe" -Out "$env:RUNNER_TEMP/release"

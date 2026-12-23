@@ -126,12 +126,10 @@ jobs:
           function Version { (Get-Item $exe).VersionInfo.ProductVersion }
           $was = Version
           # The next version, packed the same way as a real release.
-          Copy-Item -Recurse winres "$t\winres"
-          (Get-Content "$t\winres\winres.json" -Raw).Replace("`"$was`"", '"99.0.0"') | Set-Content "$t\winres\winres.json"
-          Copy-Item rsrc_windows_amd64.syso "$t\keep.syso"
-          go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --in "$t\winres\winres.json"
+          (Get-Content winres/winres.json -Raw).Replace("`"$was`"", '"99.0.0"') | Set-Content winres/winres.json
+          go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64
           go build -trimpath -ldflags "-s -w -H windowsgui" -o "$t\new\ZZZ Mod Configurator.exe" .
-          Copy-Item "$t\keep.syso" rsrc_windows_amd64.syso
+          git checkout winres rsrc_windows_amd64.syso
           ./.github/package.ps1 -Exe "$t\new\ZZZ Mod Configurator.exe" -Out "$t\site" -Version 99.0.0 -Notes "- Test notes"
           go build -o "$t\hub.exe" ./internal/update/testdata/hub
           $hub = Start-Process "$t\hub.exe" -ArgumentList "127.0.0.1:8377", "`"$t\site`"", "99.0.0" -PassThru

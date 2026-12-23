@@ -20,10 +20,12 @@ This is a fan project. It is not connected to HoYoverse, GameBanana or the maker
 - **Browse** GameBanana: search, categories, sorting, pictures, description and comments. Install a mod or
   one of its files with a click (zip, 7z, rar and tar) or put several files together into one mod, see which mods you have and which have an update.
   Filter by kind (skins, UI, other), character, adult mods, and mods you do not have yet.
-- **Downloads**: everything that is loading, waiting or finished, with progress, time left, speed over the last minute and room on
+- **Downloads**: a queue that loads one mod at a time with full speed. Drag the mods, use the arrows or **Download first** to
+  change the order; a mod that has to step back keeps what it has. If GameBanana does not answer for one, the next one goes ahead.
+  The page shows everything that is loading, waiting or finished, with progress, time left, speed over the last minute and room on
   the disks. Pause, resume, cancel or try again; downloads that were not finished go on at the next start.
 - **Fast download**: loads each file over several connections. GameBanana's servers differ a lot in speed, so every connection
-  asks for a server of its own, and slow ones are replaced. The Browse tab of the settings has the switch and the number (1 to 8).
+  asks for a server of its own, and slow ones are replaced. The Browse tab of the settings has the switch and the number (1 to 16).
   If GameBanana does not answer, the app waits and tries again by itself for up to about 25 minutes, and what is loaded stays.
 - **Mod updates**: at every start the app looks at the GameBanana page of each installed mod and marks the ones with a
   newer version. **Check for updates** on the Mods page does it again. It only looks; press **Update** to install one.
@@ -96,7 +98,7 @@ Put the new `ZZZ Mod Configurator.exe` into `data\update`, also while the app is
 - Updating takes the old folder out as a whole and keeps it in `data\kept`. Undoing an install does the same with the
   new one. Removing a mod does it too. It stays there until you delete it, or choose in Settings, Backups how long to keep it.
 - In the app's own XXMI: the two options in `d3dx.ini` named above.
-- Next to the app, in `data`: settings, presets, saved looks, the list of downloads, browsing history, and backups from before each save.
+- Next to the app, in `data`: settings, presets, saved looks, the list of downloads, a log of download speeds (`downloads.log`), browsing history, and backups from before each save.
   Keep this folder.
 
 The mod manager's own files are only read.

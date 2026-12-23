@@ -1,12 +1,15 @@
 package app
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -237,7 +240,7 @@ func TestBreaks(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready(t, "the wait", func() bool { x := a.Downloads()[0]; return x.State == "waiting" && x.Retry > 3000 })
-	if len(a.queue.slots) != 0 {
+	if !a.queue.idle() {
 		t.Error("it keeps others from loading")
 	}
 	down.Store(false)
@@ -245,4 +248,76 @@ func TestBreaks(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready(t, "the end", func() bool { return a.Downloads()[0].State == "done" })
+}
+
+// One at a time, in the order of the list, and the order can change while one loads.
+func TestQueue(t *testing.T) {
+	a, _, _ := shop(t)
+	var mu sync.Mutex
+	log, ends := []string{}, map[int]chan struct{}{}
+	add := func(id int) *Download {
+		var d *Download
+		ctx, stop := context.WithCancel(context.Background())
+		end := make(chan struct{})
+		a.queue.change(func() {
+			d = a.queue.add(InstallRequest{Mod: id, Files: []int{id}, Name: "m", Category: "c"})
+			d.State, d.stop = "waiting", stop
+		})
+		ends[id] = end
+		go a.run(ctx, d, func(ctx context.Context, set func(func())) error {
+			set(func() { d.State = "downloading" })
+			mu.Lock()
+			log = append(log, fmt.Sprint(id))
+			mu.Unlock()
+			select {
+			case <-end:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+		return d
+	}
+	runs := func(want string) {
+		t.Helper()
+		ready(t, want, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			n := 0
+			for _, d := range a.Downloads() {
+				if d.State == "downloading" {
+					n++
+				}
+			}
+			if n > 1 {
+				t.Fatal("several at once")
+			}
+			return strings.Join(log, " ") == want
+		})
+	}
+	one := add(1)
+	runs("1")
+	two, three, four := add(2), add(3), add(4)
+	time.Sleep(20 * time.Millisecond)
+	a.Move(four.ID, two.ID) // 1 4 2 3
+	time.Sleep(20 * time.Millisecond)
+	runs("1")
+	a.Move(three.ID, one.ID) // 3 1 4 2: the third one goes first now
+	runs("1 3")
+	if a.Downloads()[1].State != "waiting" {
+		t.Error("the first one is", a.Downloads()[1].State)
+	}
+	close(ends[3])
+	runs("1 3 1")
+	a.Pause(one.ID)
+	runs("1 3 1 4")
+	a.Move(four.ID, 0) // 3 1 2 4
+	runs("1 3 1 4 2")
+	a.Drop(two.ID)
+	runs("1 3 1 4 2 4")
+	close(ends[4])
+	ready(t, "the end", a.queue.idle)
+	if ds := a.Downloads(); len(ds) != 3 || ds[1].State != "paused" || ds[2].State != "done" {
+		t.Errorf("%+v", ds)
+	}
 }

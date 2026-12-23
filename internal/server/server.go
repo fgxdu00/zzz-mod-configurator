@@ -355,7 +355,7 @@ func (s *Server) routes() http.Handler {
 			v.OneConnection = !*in.Fast
 		}
 		if in.Count != nil {
-			v.Connections = max(1, min(*in.Count, 8))
+			v.Connections = max(1, min(*in.Count, 16))
 		}
 		return none{}, a.Store.SaveSettings(v)
 	}))
@@ -493,6 +493,7 @@ func (s *Server) browse(mux *http.ServeMux) {
 		a.Drop(in.ID)
 		return none{}, nil
 	}))
+	mux.HandleFunc("POST /api/downloads/move", post(func(in struct{ ID, Before int }) (any, error) { return none{}, a.Move(in.ID, in.Before) }))
 	mux.HandleFunc("POST /api/downloads/retry", post(func(in struct{ ID int }) (any, error) { return a.Retry(in.ID) }))
 	mux.HandleFunc("POST /api/web", post(func(in struct{ URL string }) (any, error) {
 		if u, err := url.Parse(in.URL); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {

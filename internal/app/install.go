@@ -63,13 +63,16 @@ type Download struct {
 	moved  time.Time     // the last data
 	next   time.Time     // the next try
 	wake   chan struct{} // closed to try right now
+	turn   chan struct{} // closed when it may load; nil if it does not wait for that
+	cut    func()        // stops it so that another one can go first
+	gives  bool          // it was stopped for that
 }
 
 type queue struct {
 	mu     sync.Mutex
 	next   int
 	list   []*Download
-	slots  chan struct{}
+	busy   *Download       // the one that loads. There is only one at a time.
 	breaks []time.Duration // before each new try, when GameBanana does not answer
 
 	closing bool           // the app is about to end, and the downloads go on next time
@@ -154,7 +157,7 @@ func (a *App) start(d *Download) {
 		defer a.queue.active.Done()
 		defer stop()
 		a.show(ctx, d)
-		a.run(ctx, d, func(set func(func())) error { return a.install(ctx, d, set) })
+		a.run(ctx, d, func(ctx context.Context, set func(func())) error { return a.install(ctx, d, set) })
 		a.queue.change(func() { a.saveQueue() })
 	}()
 }
@@ -312,13 +315,83 @@ func (a *App) Retry(id int) (*Download, error) {
 	return a.Install(*r)
 }
 
+// begin lets the first download that waits for its turn begin, if none is loading. The caller holds
+// the lock of the queue.
+func (q *queue) begin() {
+	if q.busy != nil {
+		return
+	}
+	for _, d := range q.list {
+		if d.turn != nil {
+			q.busy = d
+			close(d.turn)
+			d.turn = nil
+			return
+		}
+	}
+}
+
+// wait returns true when it is the turn of d. Then free has to be called at the end. Mods from the
+// user's own files do not load anything, so they do not wait.
+func (q *queue) wait(ctx context.Context, d *Download) bool {
+	if d.Mod < 0 {
+		return true
+	}
+	turn := make(chan struct{})
+	q.change(func() { d.turn = turn; q.begin() })
+	select {
+	case <-turn:
+		return true
+	case <-ctx.Done():
+		q.change(func() { d.turn = nil; q.free(d) })
+		return false
+	}
+}
+
+func (q *queue) free(d *Download) {
+	if q.busy == d {
+		q.busy = nil
+	}
+	q.begin()
+}
+
+// Move puts a download right before another one, or at the end if before is 0. If it is now ahead of
+// the one that loads, that one stops, keeps what it has and goes on later.
+func (a *App) Move(id, before int) error {
+	q := &a.queue
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	i := slices.IndexFunc(q.list, func(d *Download) bool { return d.ID == id })
+	if i < 0 {
+		return errors.New("that download is not on the list any more")
+	}
+	if id == before {
+		return nil
+	}
+	d := q.list[i]
+	q.list = slices.Delete(q.list, i, i+1)
+	to := slices.IndexFunc(q.list, func(d *Download) bool { return d.ID == before })
+	if to < 0 {
+		to = len(q.list)
+	}
+	q.list = slices.Insert(q.list, to, d)
+	if b := q.busy; b != nil && b.State == "downloading" && b.cut != nil {
+		first := slices.IndexFunc(q.list, func(d *Download) bool { return d.turn != nil })
+		if first >= 0 && first < slices.Index(q.list, b) && (q.list[first] == d || b == d) {
+			b.gives = true
+			b.cut()
+		}
+	}
+	return a.saveQueue()
+}
+
 // partFile is where a file is until it is unpacked.
 func (a *App) partFile(id int) string {
 	return filepath.Join(a.Store.Dir, "downloads", strconv.Itoa(id)+".part")
 }
 
 // run waits for its turn and then does the work.
-func (a *App) run(ctx context.Context, d *Download, work func(set func(func())) error) {
+func (a *App) run(ctx context.Context, d *Download, work func(ctx context.Context, set func(func())) error) {
 	a.meter.start()
 	set := func(f func()) { a.queue.change(f) }
 	rest := func() {
@@ -328,14 +401,26 @@ func (a *App) run(ctx context.Context, d *Download, work func(set func(func())) 
 	}
 	var err error
 	for try := 0; ; try++ {
-		select {
-		case a.queue.slots <- struct{}{}:
-		case <-ctx.Done():
+		if !a.queue.wait(ctx, d) {
 			set(rest)
 			return
 		}
-		err = work(set)
-		<-a.queue.slots
+		now, cut := context.WithCancel(ctx)
+		set(func() { d.cut = cut })
+		err = work(now, set)
+		cut()
+		again := false
+		set(func() {
+			again = d.gives && err != nil && ctx.Err() == nil
+			if d.gives, d.cut = false, nil; again {
+				d.State = "waiting"
+			}
+			a.queue.free(d)
+		})
+		if again {
+			try--
+			continue
+		}
 		// GameBanana has breaks. Others get their turn while this one waits.
 		if d.Mod < 0 || ctx.Err() != nil || try >= len(a.queue.breaks) || !gamebanana.Passing(err) {
 			break
@@ -406,7 +491,7 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 		})
 		if err != nil {
 			keep := false
-			set(func() { keep = d.paused || a.queue.closing })
+			set(func() { keep = d.paused || d.gives || a.queue.closing })
 			if ctx.Err() != nil && !keep {
 				remove(archives)
 			}
@@ -414,8 +499,15 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 		}
 		before += f.Size
 	}
-	loaded := int64(0)
-	set(func() { d.State, d.Got, d.Total, loaded = "unpacking", 0, 0, d.Written })
+	loaded, stopped := int64(0), false
+	set(func() {
+		if stopped = ctx.Err() != nil && (d.paused || d.gives || a.queue.closing); !stopped {
+			d.State, d.Got, d.Total, loaded = "unpacking", 0, 0, d.Written
+		}
+	})
+	if stopped {
+		return ctx.Err()
+	}
 	tmp, err := os.MkdirTemp(work, "unpack-")
 	if err != nil {
 		return err

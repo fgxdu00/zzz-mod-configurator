@@ -471,3 +471,17 @@ progress.disk.full::-webkit-progress-value { background: linear-gradient(90deg, 
   .visit .open > :nth-child(n+3) { grid-column: 3; text-align: right; }
   .head .grow { flex-basis: 0; }
 }
+
+/* The order of the queue */
+.load.queued, .load.queued[data-state] { grid-template-columns: 26px clamp(168px, 11vw, 260px) minmax(0, 1fr) auto; }
+.order { display: grid; justify-items: center; gap: 2px; margin: 0 -6px 0 -2px; color: var(--dim); font-variant-numeric: tabular-nums; cursor: grab; }
+.order button { display: grid; padding: 3px; }
+.order .icon { width: 16px; height: 16px; }
+.load.drag { opacity: .45; }
+.load.over::before, .load.under::after { content: ""; position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--accent); }
+.load.over::before { top: -8px; }
+.load.under::after { bottom: -8px; }
+@media (max-width: 820px) {
+  .load.queued, .load.queued[data-state] { grid-template-columns: 26px 96px minmax(0, 1fr); }
+  .load.queued > .keys { grid-column: 3; }
+}

@@ -269,10 +269,10 @@ func TestInstallProblems(t *testing.T) {
 	}
 	time.Sleep(50 * time.Millisecond)
 	a.Drop(d.ID)
-	for end := time.Now().Add(5 * time.Second); len(a.queue.slots) != 0 && time.Now().Before(end); {
+	for end := time.Now().Add(5 * time.Second); !a.queue.idle() && time.Now().Before(end); {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(a.queue.slots) != 0 {
+	if !a.queue.idle() {
 		t.Error("cancelling does not stop the download")
 	}
 	empty("cancel")
@@ -356,4 +356,9 @@ func TestRemoveAndBringBack(t *testing.T) {
 	if err := l.Undo(e.ID, false); err == nil {
 		t.Error("undone twice")
 	}
+}
+
+func (q *queue) idle() (idle bool) {
+	q.change(func() { idle = q.busy == nil })
+	return idle
 }

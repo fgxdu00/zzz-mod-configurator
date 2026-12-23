@@ -45,9 +45,9 @@ func (s Settings) DownloadConnections() int {
 	case s.OneConnection:
 		return 1
 	case s.Connections <= 0:
-		return 8
+		return 16
 	}
-	return min(s.Connections, 8)
+	return min(s.Connections, 16)
 }
 
 // Preset is a saved look: values per config file.

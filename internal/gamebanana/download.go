@@ -1,6 +1,7 @@
 package gamebanana
 
 import (
+	"cmp"
 	"context"
 	"crypto/md5"
 	"encoding/hex"
@@ -58,6 +59,9 @@ func (c *Client) Download(ctx context.Context, f File, path string, conns int, p
 		err := c.try(ctx, f, path, conns, progress)
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if c.Log != nil {
+			c.Log(fmt.Sprintf("     %s: %d of %d bytes, %v", f.Name, Have(f, path), f.Size, cmp.Or(err, errors.New("complete"))))
 		}
 		if err == nil || errors.Is(err, ErrNoFile) || errors.As(err, new(*os.PathError)) {
 			return err

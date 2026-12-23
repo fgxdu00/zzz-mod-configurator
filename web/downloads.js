@@ -11,17 +11,45 @@ function left(s) {
   return h ? h + " h " + (m % 60) + " min left" : m ? m + " min " + Math.floor(s % 60) + " s left" : Math.max(1, Math.round(s)) + " s left";
 }
 const act = (path, id) => guard(async () => { await api("downloads/" + path, { id }); watch(); tick(); });
+const move = (id, before) => guard(async () => { await api("downloads/move", { id, before }); watch(); await tick(); });
+let line = []; // the ids of the queue, in order
+let dragged = 0;
+// Where a download has to go: one up, one down, to the front.
+const up = (id) => line[line.indexOf(id) - 1], down = (id) => line[line.indexOf(id) + 2] || 0;
 const names = { waiting: "Waiting", paused: "Paused", unpacking: "Unpacking", downloading: "Downloading", failed: "Failed" };
 const button = (shape, text, run) => el("button", { class: "tool", title: text, "aria-label": text, onclick: run }, icon(shape));
 
 function row(d) {
-  const more = dropMenu("", "", "\u22ef", [[
+  const queued = d.mod > 0 && d.state !== "done" && d.state !== "failed" && d.state !== "unpacking";
+  const more = dropMenu("", "", "\u22ef", [queued ? [["Download first", false, () => move(d.id, line[0])()], ["Move to the end", false, () => move(d.id, 0)()]] : [], [
     d.mod > 0 ? ["Open mod page", false, guard(() => openPage(d.mod))] : null,
     d.mod > 0 ? ["Open in the web browser", false, guard(() => api("web", { url: "https://gamebanana.com/mods/" + d.mod }))] : null,
-    d.state === "done" ? ["Open folder", false, guard(() => api("open", { mod: d.key }))] : null].filter(Boolean)]);
+    d.state === "done" ? ["Open folder", false, guard(() => api("open", { mod: d.key }))] : null].filter(Boolean)].filter((g) => g.length));
   more.firstChild.setAttribute("aria-label", "More about " + d.name);
   const busy = d.state !== "done" && d.state !== "failed";
-  return el("div", { class: "issue load", "data-id": d.id, "data-state": d.state, "data-r": d.retry ? "1" : "", "data-p": d.picture || "" },
+  const step = (shape, text, to) => el("button", { class: "quiet", "data-step": shape, title: text, "aria-label": text + ": " + d.name, onclick: guard(async () => {
+    await move(d.id, to(d.id))();
+    const n = document.querySelector(".load[data-id=\"" + d.id + "\"]"); // keep the focus for the next press
+    (n?.querySelector("[data-step=" + shape + "]:not(:disabled)") || n?.querySelector("[data-step]:not(:disabled)"))?.focus();
+  }) }, icon(shape));
+  const order = queued ? el("div", { class: "order", title: "Drag to change the order" }, step("up", "Move up", up), el("span", { "data-t": "place" }), step("down", "Move down", down)) : null;
+  return el("div", { class: "issue load" + (queued ? " queued" : ""), draggable: queued ? "true" : null,
+    ondragstart: (e) => { dragged = d.id; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", d.name); e.currentTarget.classList.add("drag"); },
+    ondragend: (e) => { dragged = 0; e.currentTarget.classList.remove("drag"); for (const n of document.querySelectorAll(".load")) n.classList.remove("over", "under"); },
+    ondragover: (e) => {
+      if (!dragged || !queued) return;
+      e.preventDefault(); e.stopPropagation();
+      const n = e.currentTarget, r = n.getBoundingClientRect(), below = e.clientY > r.top + r.height / 2;
+      n.classList.toggle("over", !below); n.classList.toggle("under", below);
+    },
+    ondragleave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.classList.remove("over", "under"); },
+    ondrop: (e) => {
+      if (!dragged || !queued) return;
+      e.preventDefault(); e.stopPropagation();
+      const from = dragged, below = e.currentTarget.classList.contains("under"), rest = line.filter((x) => x !== from), to = below ? rest[rest.indexOf(d.id) + 1] || 0 : d.id;
+      dragged = 0;
+      if (from !== d.id) move(from, to)();
+    }, "data-id": d.id, "data-state": d.state, "data-r": d.retry ? "1" : "", "data-p": d.picture || "" }, order,
     el("div", { class: "shotbox" }, d.picture ? el("img", { src: d.picture, alt: "", class: d.adult && state.blur ? "blur" : null }) : null),
     el("div", { class: "about" }, el("h3", {}, d.name),
       busy ? el("progress", { max: 1, "aria-label": d.name }) : null,
@@ -40,6 +68,8 @@ function write(n, d) {
   const all = d.total || d.size, part = d.state === "unpacking" ? 0 : d.got / all, by = d.state === "downloading" ? rate(d) : 0, still = d.state === "downloading" && d.quiet >= 5;
   put("now", d.state === "failed" ? d.error[0].toUpperCase() + d.error.slice(1) + "." : d.state === "done" ? (d.again ? "Reinstalled" : d.update ? "Updated" : d.mod < 0 ? "Added" : "Installed") + (d.on ? " and enabled" : " and disabled") + (d.size ? ", " + size(d.size) : "")
     : [d.retry ? "GameBanana\u2019s server is not answering. Next try in " + left(d.retry).replace(" left", "") : still ? "Waiting for GameBanana\u2019s server" : names[d.state], all && d.state !== "unpacking" ? Math.floor(part * 100) + "%" : "", by ? speed(by) : "", by ? left((d.total - d.got) / by) : ""].filter(Boolean).join("  \u00b7  "));
+  put("place", String(line.indexOf(d.id) + 1));
+  for (const [k, off] of [["up", line[0] === d.id], ["down", line[line.length - 1] === d.id]]) { const b = n.querySelector("[data-step=" + k + "]"); if (b) b.disabled = off; }
   put("got", "Downloaded " + (d.state === "unpacking" ? size(d.size) : (d.got ? size(d.got) : "0")) + (all && d.state !== "unpacking" ? " of " + size(all) : ""));
   put("written", "Written " + (d.written ? size(d.written) : "0"));
   const bar = n.querySelector("progress");
@@ -59,7 +89,7 @@ function graph(kind, list) {
 
 let tick = () => {};
 export async function renderDownloads() {
-  const groups = { now: el("div"), done: el("div") }, tools = el("div", { class: "keys" }), empty = el("p", { class: "empty" }, "Nothing is downloading. Mods you install in Browse show up here.");
+  const groups = { now: el("div"), done: el("div") }, tools = el("div", { class: "keys" }), empty = el("p", { class: "empty" }, "Nothing is downloading. Mods you install in Browse show up here and load one after the other.");
   const doneHead = el("div", { class: "line split finished" }, el("h3", {}, "Finished"), el("button", { class: "quiet", onclick: act("clear", 0) }, "Clear the list"));
   const net = el("div"), disk = el("div"), drives = el("div");
   const page = el("div", { class: "loads" }, el("div", { class: "head" }, el("h2", {}, "Downloads"), el("span", { class: "grow" }), tools,
@@ -79,14 +109,16 @@ export async function renderDownloads() {
     });
     for (const n of have.values()) n.remove();
   }
-  const line = (box, shape, kind, text, list) => box.replaceChildren(el("div", { class: "rate" }, el("div", {}, el("strong", {}, icon(shape), text), el("span", { class: "dim" }, speed(list[list.length - 1] || 0))), graph(kind, list)));
+  const chart = (box, shape, kind, text, list) => box.replaceChildren(el("div", { class: "rate" }, el("div", {}, el("strong", {}, icon(shape), text), el("span", { class: "dim" }, speed(list[list.length - 1] || 0))), graph(kind, list)));
 
   tick = async () => {
-    if (!page.isConnected) return;
+    if (!page.isConnected || dragged) return;
     const [ds, seconds] = await Promise.all([api("downloads"), api("traffic")]);
-    if (!page.isConnected) return;
-    const rank = { unpacking: 0, downloading: 0, waiting: 1, paused: 2, failed: 3 };
-    const now = ds.filter((d) => d.state !== "done").sort((x, y) => rank[x.state] - rank[y.state] || x.id - y.id), done = ds.filter((d) => d.state === "done").reverse();
+    if (!page.isConnected || dragged) return;
+    // The queue in its order. What is unpacked now and mods from the user's own files come before it, failed ones after it.
+    const rank = (d) => d.state === "failed" ? 2 : d.state === "unpacking" || d.mod < 0 ? 0 : 1;
+    const now = ds.filter((d) => d.state !== "done").sort((x, y) => rank(x) - rank(y)), done = ds.filter((d) => d.state === "done").reverse();
+    line = now.filter((d) => rank(d) === 1).map((d) => d.id);
     fill(groups.now, now);
     fill(groups.done, done);
     empty.hidden = now.length > 0 || done.length > 0;
@@ -96,8 +128,8 @@ export async function renderDownloads() {
       tools.dataset.mode = mode;
       tools.replaceChildren(...(now.length > 1 ? [runs ? el("button", { onclick: act("pause", 0) }, "Pause all") : "", rests ? el("button", { onclick: act("resume", 0) }, "Resume all") : ""] : []));
     }
-    line(net, "download", "net", "Download", seconds.map((t) => t.net));
-    line(disk, "disk", "write", "Written", seconds.map((t) => t.disk));
+    chart(net, "download", "net", "Download", seconds.map((t) => t.net));
+    chart(disk, "disk", "write", "Written", seconds.map((t) => t.disk));
   };
   const room = async () => {
     const { drives: list, mods } = await api("drives");

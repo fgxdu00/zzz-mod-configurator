@@ -42,9 +42,9 @@ async function general() {
 
 function downloads(s) {
   const count = el("select", { disabled: Boolean(s.oneConnection), onchange: guard(() => api("connections", { count: Number(count.value) })) },
-    [1, 2, 3, 4, 5, 6, 7, 8].map((n) => el("option", { value: n, selected: n === (s.connections || 8) }, n)));
+    [1, 2, 4, 6, 8, 12, 16].map((n) => el("option", { value: n, selected: n === (s.connections || 16) }, n)));
   return part("Downloads", tick("Fast download", !s.oneConnection, async (on) => { await api("connections", { fast: on }); count.disabled = !on; }),
-    el("p", { class: "dim" }, "Uses several connections for each file. GameBanana sends only a little per second over one."),
+    el("p", { class: "dim" }, "Uses several connections for each file. GameBanana often sends only a little per second over one."),
     el("label", { class: "pick" }, el("span", {}, "Max connections"), count));
 }
 

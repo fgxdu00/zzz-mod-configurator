@@ -40,9 +40,10 @@ var (
 type Client struct {
 	Site   string
 	HTTP   *http.Client
-	Files  *http.Client  // for several connections per file
-	Piece  int64         // how much of a file one connection takes at a time
-	Pause  time.Duration // before the second try; doubles after that
+	Files  *http.Client      // for several connections per file
+	Piece  int64             // how much of a file one connection takes at a time
+	Pause  time.Duration     // before the second try; doubles after that
+	Log    func(line string) // may be nil
 	slots  chan struct{}
 	mu     sync.Mutex
 	cache  map[string]*answer

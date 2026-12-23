@@ -139,7 +139,7 @@ func (a *App) AddFinish(r AddRequest) (*Download, error) {
 	go func() {
 		defer os.RemoveAll(in.dir)
 		defer stop()
-		a.run(ctx, d, func(set func(func())) error { return a.add(ctx, d, in, set) })
+		a.run(ctx, d, func(ctx context.Context, set func(func())) error { return a.add(ctx, d, in, set) })
 	}()
 	out := *d
 	return &out, nil

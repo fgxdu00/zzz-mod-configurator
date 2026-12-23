@@ -16,14 +16,14 @@ import (
 )
 
 // MaxConnections is how many connections one file may use.
-const MaxConnections = 8
+const MaxConnections = 16
 
 const (
 	pieceTries = 3         // without any new data, before a connection gives up
 	smallPiece = 512 << 10 // a smaller one is not worth a connection of its own
 	bigPiece   = 16 << 20
 	window     = 5       // seconds over which speed is measured
-	tooSlow    = 150_000 // bytes per second: always worth asking for another server
+	tooSlow    = 100_000 // bytes per second: always worth asking for another server
 	saveEvery  = 5       // seconds
 	maxHops    = 6
 )
@@ -542,10 +542,37 @@ func (s *swarm) watch(ctx context.Context, path string) {
 		case <-t.C:
 		}
 		s.look(time.Now())
+		if k == 2 || k%10 == 0 {
+			s.note(k)
+		}
 		if k%saveEvery == 0 {
 			s.save(path)
 		}
 	}
+}
+
+// note writes down what every connection gets, to find out what makes a download slow.
+func (s *swarm) note(second int) {
+	if s.c.Log == nil {
+		return
+	}
+	s.mu.Lock()
+	b, sum := &strings.Builder{}, 0.0
+	for _, n := range s.live {
+		if !n.busy {
+			continue
+		}
+		host, _, _ := strings.Cut(n.host, ".")
+		if n.first {
+			fmt.Fprintf(b, " %s:waits %.0fs", host, time.Since(n.since).Seconds())
+			continue
+		}
+		sum += n.speed()
+		fmt.Fprintf(b, " %s:%.0f", host, n.speed()/1000)
+	}
+	line := fmt.Sprintf("%3ds %.1f of %.1f MB, %.1f MB/s, KB/s per connection:%s", second, float64(s.got)/1e6, float64(s.f.Size)/1e6, sum/1e6, b)
+	s.mu.Unlock()
+	s.c.Log(line)
 }
 
 func (s *swarm) look(now time.Time) {

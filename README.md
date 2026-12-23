@@ -20,7 +20,7 @@ It never deletes any part of a mod.
   the ones you want. The old one is replaced, and Settings, Backups can bring it back.
 - **Remove** a mod, on its card, its page, in the right-click menu or in Browse. It leaves the mods folder; Settings, Backups can bring it back.
 - **Look closer** at a mod's pictures: zoom with the wheel, drag, fit, actual size, rotate, next and previous.
-- **Enable or disable** mods, with a switch on every mod.
+- **Enable or disable** mods, with a switch on every mod, also in Browse.
 - **Bake**: locks the look you picked and switches the mod's hotkeys off. Works on many mods at once.
 - **Unbake**: brings the hotkeys back and keeps your look. Also works on files baked by ZZ Bind Manager.
 - **Hotkeys**: change a key or switch it off. The app warns if something else uses that key.
@@ -29,6 +29,8 @@ It never deletes any part of a mod.
   the same part; baked mods the game still overrides; missing files; bakes lost in a mod update.
 - **Presets**: saves a look under a name.
 - **History**: the mods you viewed and installed in Browse, by day, with search. Works like the history of a web browser.
+- **Favorites**: click the star on a mod, in Browse or in your own list, to keep it for later. The Favorites tab shows all of
+  them, only the installed ones, or only those you have not installed yet.
 - **Backups**, in Settings: undoes any save, byte for byte. You choose how long backups stay and how much space they take.
 
 Sort by character, name, enabled, baked, date added or date changed. Press **Select** to pick several mods and change them together. Right-click a mod to enable or disable it, open its GameBanana page in Browse, open its folder, copy its name or remove it. The mouse's back and forward buttons work.

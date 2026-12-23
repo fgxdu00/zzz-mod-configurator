@@ -196,6 +196,18 @@ dialog progress { width: 100%; margin-top: 14px; }
 .pick select { min-width: 130px; }
 .split > .keys { flex: none; }
 
+/* Favorites */
+.star { color: var(--dim); }
+.star[aria-pressed=true] .icon { fill: #f2c94c; stroke: #f2c94c; }
+.card > .star { position: absolute; top: 6px; right: 6px; display: grid; padding: 5px; border-radius: 50%; border-color: transparent; background: #202020a8; color: #fff; }
+.card > .star:hover { background: #202020e8; }
+.star.with { justify-content: center; color: var(--text); }
+.foot > button.switch { padding: 2px 0; align-self: center; }
+.foot .switch { margin-left: 0; }
+.gb .switch .track { width: 34px; height: 18px; }
+.gb .switch .track::after { top: 2px; }
+.gb .switch[aria-checked=true] .track::after { transform: translateX(16px); }
+
 /* Browsing history */
 .visits h3 { margin: 22px 0 8px; font-size: 15px; }
 .visits h3:first-child { margin-top: 4px; }
@@ -302,7 +314,7 @@ a, .link { color: var(--accent); }
 .facts { display: grid; gap: 4px; }
 .fact { display: flex; justify-content: space-between; gap: 12px; }
 .fact > :last-child { text-align: right; overflow-wrap: anywhere; min-width: 0; }
-.mine { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.mine { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
 .files { display: grid; gap: 2px; }
 .file-row { display: flex; gap: 10px; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding: 8px 0; font-size: 13px; }
 .file-row button { padding: 5px; display: grid; }

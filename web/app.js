@@ -1,4 +1,5 @@
 import { again, applySettings, closePage, findFor, openPage, paneItems, place as browsePlace, refreshBadges, reinstall, renderBrowse, restore, watch } from "./browse.js";
+import { isFavorite, learnFavorites, renderFavorites, setFavorite, star } from "./favorites.js";
 import { renderHistory } from "./history.js";
 import { refreshLoader, startPlay } from "./play.js";
 import { renderSettings } from "./settings.js";
@@ -32,7 +33,8 @@ export const guard = (f) => async (...a) => {
 
 export async function load() {
   const { version } = await api("version"); // first, so a change during loading is noticed later
-  const [lib, set] = await Promise.all([api("library"), api("settings")]);
+  const [lib, set, favorites] = await Promise.all([api("library"), api("settings"), api("favorites")]);
+  learnFavorites(favorites);
   state.mods = lib.mods;
   state.blur = set.settings.blurNsfw;
   applySettings(set.settings);
@@ -57,7 +59,7 @@ async function sync() {
   try {
     if ((await api("version")).version === state.version || dialog.open || pending() || $(".context")) return;
     const id = state.mod?.mod.id;
-    if (!id && state.view === "mods") { await load(); state.refill(); return; }
+    if (!id && (state.view === "mods" || state.view === "favorites")) { await load(); state.refill(); return; }
     if (state.view === "browse") { await load(); refreshBadges(); renderPane(); return; }
     await load();
     if (id && !state.mods.some((m) => m.key === state.mod.mod.key)) {
@@ -161,7 +163,7 @@ export async function render() {
   renderPane();
   if (state.mod) { renderMod(); main.scrollTop = 0; return; }
   if (state.view === "browse") return renderBrowse(); // it scrolls by itself
-  await { mods: renderMods, conflicts: renderConflicts, history: renderHistory, settings: renderSettings }[state.view]();
+  await { mods: renderMods, favorites: renderFavorites, conflicts: renderConflicts, history: renderHistory, settings: renderSettings }[state.view]();
   main.scrollTop = state.view === "mods" ? state.listY : 0;
 }
 
@@ -195,7 +197,7 @@ export function renderPane() {
 
 const statusText = { baked: "Baked", partial: "Partly baked", open: "Not baked", none: "No options" };
 
-function picture(m) {
+export function picture(m) {
   const src = "/api/image?id=" + encodeURIComponent(m.key) + "&v=" + m.imageVersion;
   return el("span", { class: "clip" }, m.image
     ? el("img", { class: "pic" + (state.blur && m.nsfw ? " blur" : ""), src, alt: "", loading: "lazy" })
@@ -299,6 +301,7 @@ function modMenu(e, m, after) {
   const list = el("div", { class: "items context", role: "menu", "aria-label": m.name, tabindex: -1 },
     item(m.active ? "off" : "check", m.active ? "Disable" : "Enable", async () => { try { await setActive([m], !m.active); } finally { after(); } }),
     hasUpdate(m) ? item("download", "Update", () => update(m)) : null,
+    item("star", isFavorite(m) ? "Remove from favorites" : "Add to favorites", () => setFavorite(m, !isFavorite(m))),
     m.image ? item("look", "View pictures", () => viewPictures(m)) : null,
     isOwn(m) || hasUpdate(m) ? null : item("refresh", "Reinstall", () => reinstall(m)),
     isOwn(m) ? null : item("browse", "Open mod page", () => openPage(modID(m.url))),
@@ -342,7 +345,7 @@ function visible() {
 }
 
 // Switches mods on or off. The cards stay where they are until the next visit.
-async function setActive(mods, on) {
+export async function setActive(mods, on) {
   const order = new Map(state.mods.map((m, i) => [m.key, i])), keys = new Set(mods.map((m) => m.key));
   const picked = new Set(state.mods.filter((m) => state.picked.has(m.id)).map((m) => m.key));
   let problem;
@@ -423,7 +426,7 @@ function partSection(m) {
 }
 const renderPart = (i) => { const n = document.querySelectorAll(".part .switch")[i]; if (n) { n.disabled = false; n.focus({ preventScroll: true }); } };
 
-function onOff(m, after) {
+export function onOff(m, after) {
   return el("button", {
     class: "switch", role: "switch", "aria-checked": String(m.active), "aria-label": m.name + " enabled",
     title: m.active ? "Disable" : "Enable",
@@ -481,7 +484,7 @@ function renderMods() {
         onclick: () => { if (picked) state.picked.delete(m.id); else state.picked.add(m.id); fill(); },
       }, picture(m), el("span", { class: "mark" }, icon("check")), words), el("span", { class: "switch dim" }, m.active ? "Enabled" : "Disabled"));
     }
-    return el("div", box, el("button", { class: "open", onclick: guard(() => openMod(m.id)) }, picture(m), updateTag(m), words), onOff(m, fill), updateButton(m), binButton(m.name, () => removeMods([m])));
+    return el("div", box, el("button", { class: "open", onclick: guard(() => openMod(m.id)) }, picture(m), updateTag(m), words), star(m), onOff(m, fill), updateButton(m), binButton(m.name, () => removeMods([m])));
   }
 
   function bulk(shown) {
@@ -610,6 +613,7 @@ function renderMod() {
     picture(m), el("span", { class: "look" }, icon("look"), pictures.length > 1 ? pictures.length : null)) : picture(m),
     el("div", {}, el("strong", {}, m.category), el("p", { class: "dim" }, m.author ? "By " + m.author : "")),
     onOff(m, redraw),
+    star(m, true),
     el("div", { class: "stack" },
       usable && m.status !== "baked" ? el("button", { class: "main", onclick: save({ bake: true }) }, "Bake this look") : null,
       m.status === "baked" || m.status === "partial" ? el("button", { onclick: save({ bake: false }) }, "Unbake") : null,

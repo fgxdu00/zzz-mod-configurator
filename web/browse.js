@@ -1,8 +1,9 @@
 // Finds mods on GameBanana and installs them.
 import { $, main, dialog, el, icon, api, mentioned } from "./ui.js";
 import { isOld, learn, modID, updates } from "./updates.js";
+import { star } from "./favorites.js";
 import { view } from "./viewer.js";
-import { state, toast, checkParts, binButton, guard, show, visit, load, openMod, pending, reload, removeMods, render, renderPane, dropMenu, sinceText } from "./app.js";
+import { state, toast, checkParts, binButton, guard, show, visit, load, openMod, pending, onOff, reload, removeMods, setActive, render, renderPane, dropMenu, sinceText } from "./app.js";
 
 const sortNames = {
   updated: "Recently updated", new: "Newest", downloads: "Most downloaded", likes: "Most liked", views: "Most viewed",
@@ -29,7 +30,7 @@ export const place = () => ({ id: b.mod?.id || 0, cat: b.cat, who: b.who, member
 
 /* ---------- which mods are installed ---------- */
 
-const installed = (id) => state.mods.filter((m) => modID(m.url) === id);
+export const installed = (id) => state.mods.filter((m) => modID(m.url) === id);
 const busy = new Map(); // mods that are being installed now, and whether as an update
 function standing(c) {
   if (busy.has(c.id)) return "busy";
@@ -113,22 +114,43 @@ function badge(c) {
   return s && s !== "busy" ? el("span", { class: "tagged " + s }, s === "update" ? "Update available" : "Installed") : null;
 }
 
-function card(c) {
+// What a card shows about the installed mod. The card is made again when this changes.
+const stamp = (c) => standing(c) + (installed(c.id).some((m) => m.active) ? "+" : "");
+
+// Switches the installed mod on or off. If it is there several times, it asks which one to switch on.
+function toggle(c) {
+  const mods = installed(c.id), on = mods.some((m) => m.active);
+  if (!mods.length || standing(c) === "busy") return null;
+  return el("button", {
+    class: "switch", role: "switch", "aria-checked": String(on), "aria-label": c.name + " enabled", title: on ? "Enabled. Click to disable" : "Disabled. Click to enable",
+    onclick: guard(async (e) => {
+      const some = on ? mods.filter((m) => m.active) : await which(mods, "Enable " + c.name, "Enable", mods.slice(0, 1));
+      if (!some?.length) return;
+      const t = e.target.closest("button");
+      t.disabled = true;
+      t.setAttribute("aria-checked", String(!on));
+      try { await setActive(some, !on); } finally { t.disabled = false; t.setAttribute("aria-checked", String(on)); refreshBadges(); }
+    }),
+  }, el("span", { class: "track" }));
+}
+
+export function card(c) {
   let ahead;
-  const s = standing(c);
+  const s = standing(c), mine = installed(c.id);
   return el("div", {
-    class: "card gb", "data-id": c.id, "data-s": s,
+    class: "card gb", "data-id": c.id, "data-s": stamp(c),
     onpointerenter: () => { ahead = setTimeout(() => api("gb/mod?id=" + c.id).catch(() => {}), 160); }, // ready before the click
     onpointerleave: () => clearTimeout(ahead),
   },
-    el("button", { class: "open", onclick: guard(() => openPage(c.id, c)) },
+    el("button", { class: "open", onclick: guard(() => (state.view === "favorites" && installed(c.id).length ? openMod(installed(c.id)[0].id) : openPage(c.id, c))) },
       el("span", { class: "clip" }, c.image ? image(c.image, c.adult) : el("span", { class: "pic" }), badge(c)),
       el("span", { class: "words" }, el("span", { class: "name", title: c.name }, c.name),
-        el("span", { class: "state" }, el("span", { class: "cut" }, c.author), el("span", {}, sinceText(b.sort === "new" ? c.added : c.updated))))),
+        el("span", { class: "state" }, el("span", { class: "cut" }, c.author), el("span", {}, c.updated ? sinceText(b.sort === "new" ? c.added : c.updated) : "")))),
+    star(c),
     el("div", { class: "foot" },
-      el("span", { class: "dim", title: c.likes + " likes" }, icon("like"), compact.format(c.likes)),
-      c.downloads ? el("span", { class: "dim", title: c.downloads + " downloads" }, icon("download"), compact.format(c.downloads))
-        : el("span", { class: "dim", title: c.views + " views" }, icon("eye"), compact.format(c.views)),
+      el("span", { class: "dim", title: c.likes + " likes" }, icon("like"), compact.format(c.likes || 0)),
+      mine.length ? toggle(c) : c.downloads ? el("span", { class: "dim", title: c.downloads + " downloads" }, icon("download"), compact.format(c.downloads))
+        : el("span", { class: "dim", title: c.views + " views" }, icon("eye"), compact.format(c.views || 0)),
       s === "update" ? binButton(c.name, () => removeInstalled(c)) : null, action(c)));
 }
 
@@ -142,20 +164,22 @@ function action(c, extra = "") {
   }, text);
 }
 
+// Asks which copies of a mod are meant, if there are several.
+async function which(mods, title, verb, ticked = mods) {
+  if (mods.length < 2) return mods;
+  const pick = new Set(ticked);
+  let ok;
+  const body = el("fieldset", {}, el("legend", {}, "Which ones?"), mods.map((m) => el("label", { class: "choice" }, el("input", {
+    type: "checkbox", checked: pick.has(m), onchange: (e) => { if (e.target.checked) pick.add(m); else pick.delete(m); ok.disabled = !pick.size; },
+  }), el("span", {}, m.category + " / " + m.name, el("span", { class: "dim" }, m.active ? "enabled" : "disabled")))));
+  const yes = await new Promise((done) => show(true, title, body, (close) => [
+    el("button", { onclick: () => close(false) }, "Cancel"), ok = el("button", { class: "main", autofocus: true, onclick: () => close(true) }, verb)], done));
+  return yes ? [...pick] : null;
+}
+
 async function removeInstalled(c) {
-  let mods = installed(c.id);
-  if (mods.length > 1) {
-    const pick = new Set(mods);
-    let ok;
-    const body = el("fieldset", {}, el("legend", {}, "Which ones?"), mods.map((m) => el("label", { class: "choice" }, el("input", {
-      type: "checkbox", checked: true, onchange: (e) => { if (e.target.checked) pick.add(m); else pick.delete(m); ok.disabled = !pick.size; },
-    }), el("span", {}, m.category + " / " + m.name, el("span", { class: "dim" }, m.active ? "enabled" : "disabled")))));
-    const yes = await new Promise((done) => show(true, "Remove " + c.name, body, (close) => [
-      el("button", { onclick: () => close(false) }, "Cancel"), ok = el("button", { class: "main", autofocus: true, onclick: () => close(true) }, "Remove")], done));
-    if (!yes) return;
-    mods = [...pick];
-  }
-  if (mods.length) await removeMods(mods);
+  const mods = await which(installed(c.id), "Remove " + c.name, "Remove");
+  if (mods?.length) await removeMods(mods);
 }
 
 // Installing changes only the badges, so the cards stay where they are.
@@ -163,7 +187,7 @@ export function refreshBadges() {
   for (const [k, l] of lists) {
     if (l !== list && JSON.parse(k)[2]) { lists.delete(k); continue; } // the list of installed mods is made again
     l.cards.forEach((c, i) => {
-      const old = l.grid.children[i], s = standing(c);
+      const old = l.grid.children[i], s = stamp(c);
       if (old && old.dataset.s !== s) {
         const had = old.contains(document.activeElement), n = card(c);
         old.replaceWith(n);
@@ -172,6 +196,7 @@ export function refreshBadges() {
     });
   }
   if (b.mod && state.view === "browse") aside();
+  if (state.view === "favorites" && !state.mod) state.refill?.();
 }
 
 function count() {
@@ -367,7 +392,8 @@ function aside() {
   const now = m.files.filter((f) => !f.old), old = m.files.filter((f) => f.old), mine = installed(m.id), s = standing(m);
   const fact = (k, v) => (v ? el("div", { class: "fact" }, el("span", { class: "dim" }, k), el("span", {}, v)) : null);
   side.replaceChildren(
-    ...mine.map((x) => el("div", { class: "mine" }, el("div", {}, el("strong", {}, isOld(x, m) ? "Update available" : "Installed"), el("p", { class: "dim" }, x.category + ", " + (x.active ? "enabled" : "disabled") + (x.parts.some((p) => !p.on) ? ", " + x.parts.filter((p) => p.on).length + " of " + x.parts.length + " parts on" : ""))),
+    star(m, true),
+    ...mine.map((x) => el("div", { class: "mine" }, onOff(x, refreshBadges), el("div", {}, el("strong", {}, isOld(x, m) ? "Update available" : "Installed"), el("p", { class: "dim" }, x.category + (x.parts.some((p) => !p.on) ? ", " + x.parts.filter((p) => p.on).length + " of " + x.parts.length + " parts on" : ""))),
       el("div", { class: "keys" }, isOld(x, m) ? null : el("button", { title: again, disabled: s === "busy", onclick: guard(() => reinstall(x)) }, "Reinstall"), el("button", { onclick: guard(() => showInstalled(x.key)) }, "Show")))),
     now.length || s === "installed" ? action(m, "big") : el("p", { class: "dim" }, "The author offers no file here."),
     s === "update" ? el("button", { class: "remove", onclick: guard(() => removeInstalled(m)) }, "Remove") : "",

@@ -380,6 +380,17 @@ func (s *Server) browse(mux *http.ServeMux) {
 	})
 	get("/api/downloads", func(*http.Request, func(string) int) (any, error) { return a.Downloads(), nil })
 
+	get("/api/favorites", func(*http.Request, func(string) int) (any, error) { return a.Store.Favorites() })
+	get("/api/favorites/renew", func(r *http.Request, _ func(string) int) (any, error) { return a.RenewFavorites(r.Context()) })
+	mux.HandleFunc("POST /api/favorites", func(w http.ResponseWriter, r *http.Request) {
+		post(func(in struct {
+			Mod int
+			Key string
+			On  bool
+		}) (any, error) {
+			return none{}, a.SetFavorite(r.Context(), in.Mod, in.Key, in.On)
+		})(w, r)
+	})
 	get("/api/visits", func(*http.Request, func(string) int) (any, error) { return a.Store.Visits() })
 	mux.HandleFunc("POST /api/visits", post(func(in struct{ Mod int }) (any, error) { return none{}, a.Viewed(in.Mod) }))
 	mux.HandleFunc("POST /api/visits/forget", post(func(in struct {

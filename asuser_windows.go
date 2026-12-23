@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"strconv"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -48,18 +49,13 @@ func elevate(exe string, args []string) error {
 // userToken is the token of the desktop, which has the user's normal rights.
 func userToken() (windows.Token, error) {
 	var out, t windows.Token
-	if pass := probe(); strings.HasPrefix(pass, "Zz") { // the probe: a real standard user
-		u, _ := windows.UTF16PtrFromString("probe"); d, _ := windows.UTF16PtrFromString("."); pw, _ := windows.UTF16PtrFromString(pass)
-		r, _, err := windows.NewLazySystemDLL("advapi32.dll").NewProc("LogonUserW").Call(uintptr(unsafe.Pointer(u)), uintptr(unsafe.Pointer(d)), uintptr(unsafe.Pointer(pw)), 2, 0, uintptr(unsafe.Pointer(&out)))
-		if r == 0 { return out, err }
-		return out, nil
-	}
 	w := windows.GetShellWindow()
 	if w == 0 {
 		return out, errors.New("there is no desktop")
 	}
 	var pid uint32
 	windows.GetWindowThreadProcessId(w, &pid)
+	if n, err := strconv.Atoi(probe()); err == nil { pid = uint32(n) }
 	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
 		return out, err
@@ -102,7 +98,6 @@ func asUser(args ...string) (windows.ProcessInformation, error) {
 		}
 	}
 	logon := uintptr(0)
-	if strings.HasPrefix(probe(), "Zz") { logon = 1 }
 	r, _, err := createWithToken.Call(uintptr(t), logon, 0, uintptr(unsafe.Pointer(cmd)), windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT, 0, 0, uintptr(unsafe.Pointer(&start)), uintptr(unsafe.Pointer(&p)))
 	if r == 0 {
 		return p, err

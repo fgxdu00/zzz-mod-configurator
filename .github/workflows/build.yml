@@ -28,6 +28,7 @@ jobs:
           $env:PROBE = "Zz9!" + [guid]::NewGuid().ToString("N").Substring(0, 9)
           net user probe $env:PROBE /add | Out-Null; net localgroup Administrators probe /add | Out-Null; Set-Content "$env:PUBLIC\probe.txt" $env:PROBE; "consent $((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System").ConsentPromptBehaviorAdmin)"
           $cred = [pscredential]::new("probe", (ConvertTo-SecureString $env:PROBE -AsPlainText -Force)); Copy-Item z.exe $env:PUBLIC -Force
+          $sh = Start-Process "$env:windir\System32\PING.EXE" -ArgumentList "-n 900 127.0.0.1" -Credential $cred -LoadUserProfile -WorkingDirectory $env:PUBLIC -PassThru; Start-Sleep 2; Set-Content "$env:PUBLIC\probe.txt" $sh.Id; "stand-in desktop $(.\level.exe $sh.Id)"
           "started by hand first: a regular user's app, not split"
           foreach ($n in "hand1", "split1", "handadmin1", "handadmin2") {
           $d = "$env:PUBLIC\$n"; New-Item -ItemType Directory $d | Out-Null; icacls $d /grant "Everyone:(OI)(CI)F" | Out-Null

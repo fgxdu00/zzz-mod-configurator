@@ -24,7 +24,9 @@ var (
 	user32          = windows.NewLazySystemDLL("user32.dll")
 	postMessage     = user32.NewProc("PostMessageW")
 	allowForeground = user32.NewProc("AllowSetForegroundWindow")
-	createWithToken = windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateProcessWithTokenW")
+	advapi32        = windows.NewLazySystemDLL("advapi32.dll")
+	createWithToken = advapi32.NewProc("CreateProcessWithTokenW")
+	restrictToken   = advapi32.NewProc("CreateRestrictedToken")
 )
 
 func admin() bool { return xxmi.Admin() }
@@ -46,7 +48,7 @@ func elevate(exe string, args []string) error {
 }
 
 // userToken is the token of the desktop, which has the user's normal rights. Where the desktop
-// has more, it is the app's own one, marked as normal.
+// has more, it is the app's own one, reduced to that.
 func userToken() (windows.Token, error) {
 	const access = windows.TOKEN_QUERY | windows.TOKEN_DUPLICATE | windows.TOKEN_ASSIGN_PRIMARY | windows.TOKEN_ADJUST_DEFAULT | windows.TOKEN_ADJUST_SESSIONID
 	var out windows.Token
@@ -65,11 +67,12 @@ func userToken() (windows.Token, error) {
 		}
 	}
 	var own windows.Token
-	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY|windows.TOKEN_DUPLICATE, &own); err != nil {
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), access, &own); err != nil {
 		return out, err
 	}
 	defer own.Close()
-	if err := windows.DuplicateTokenEx(own, access, nil, windows.SecurityImpersonation, windows.TokenPrimary, &out); err != nil {
+	const luaToken = 4 // without the rights that make it an administrator's
+	if r, _, err := restrictToken.Call(uintptr(own), luaToken, 0, 0, 0, 0, 0, 0, uintptr(unsafe.Pointer(&out))); r == 0 {
 		return out, err
 	}
 	sid, err := windows.CreateWellKnownSid(windows.WinMediumLabelSid)

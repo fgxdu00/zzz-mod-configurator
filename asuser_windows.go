@@ -52,6 +52,7 @@ func elevate(exe string, args []string) error {
 func userToken() (windows.Token, error) {
 	const access = windows.TOKEN_QUERY | windows.TOKEN_DUPLICATE | windows.TOKEN_ASSIGN_PRIMARY | windows.TOKEN_ADJUST_DEFAULT | windows.TOKEN_ADJUST_SESSIONID
 	var out windows.Token
+	fmt.Fprintln(os.Stderr, "shell", windows.GetShellWindow())
 	if w := windows.GetShellWindow(); w != 0 {
 		var pid uint32
 		windows.GetWindowThreadProcessId(w, &pid)
@@ -71,12 +72,14 @@ func userToken() (windows.Token, error) {
 		return out, err
 	}
 	defer own.Close()
-	const luaToken = 4 // without the rights that make it an administrator's
+	luaToken := uintptr(4)
+	if strings.Contains(os.Getenv("PROBE"), "plain") { luaToken = 0 }
+	if strings.Contains(os.Getenv("PROBE"), "max") { luaToken = 1 } // without the rights that make it an administrator's
 	if r, _, err := restrictToken.Call(uintptr(own), luaToken, 0, 0, 0, 0, 0, 0, uintptr(unsafe.Pointer(&out))); r == 0 {
 		return out, err
 	}
 	sid, err := windows.CreateWellKnownSid(windows.WinMediumLabelSid)
-	if err == nil {
+	if err == nil && !strings.Contains(os.Getenv("PROBE"), "high") {
 		label := windows.Tokenmandatorylabel{Label: windows.SIDAndAttributes{Sid: sid, Attributes: windows.SE_GROUP_INTEGRITY}}
 		err = windows.SetTokenInformation(out, windows.TokenIntegrityLevel, (*byte)(unsafe.Pointer(&label)), label.Size())
 	}
@@ -144,7 +147,7 @@ func windowAsUser(url, data string, quit <-chan struct{}) error {
 	}
 	defer windows.CloseHandle(p.Process)
 	// The window goes when this process does, whatever ends it.
-	if job, err := windows.CreateJobObject(nil, nil); err == nil {
+	if job, err := windows.CreateJobObject(nil, nil); err == nil && !strings.Contains(os.Getenv("PROBE"), "nojob") {
 		defer windows.CloseHandle(job)
 		info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
 		info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE

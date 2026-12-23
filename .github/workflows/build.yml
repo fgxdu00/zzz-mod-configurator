@@ -102,6 +102,8 @@ jobs:
           if (-not $p.WaitForExit(20000)) { throw "the old version did not close" }
           Start-Sleep 15
           $q = @(Get-Process "ZZZ Mod Configurator" -ErrorAction SilentlyContinue | Where-Object MainWindowHandle)
+          Get-CimInstance Win32_Process -Filter "name like 'ZZZ Mod%'" | ForEach-Object { "$($_.ProcessId) from $($_.ParentProcessId), $($_.CreationDate): $($_.CommandLine)" }
+          $q | ForEach-Object { "window of $($_.Id): $($_.MainWindowTitle)" }
           if ($q.Count -ne 1) { throw "$($q.Count) copies are running after the update" }
           if ($q[0].MainWindowTitle -ne "ZZZ Mod Configurator") { throw "the new version has no window: '$($q[0].MainWindowTitle)'" }
           if ((Get-FileHash $exe).Hash -ne $new -or $new -eq $was) { throw "the app file was not replaced" }

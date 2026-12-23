@@ -284,7 +284,10 @@ jobs:
           "To the front: $gw, $([Win.Front]::SetForegroundWindow($gw))"; Start-Sleep 2; "In front: $([Win.Front]::GetForegroundWindow())"
           if ([Win.Front]::GetForegroundWindow() -ne $gw) { throw "the game is not in front" }
           $n = Reloads
-          Click "Hat enabled"
+          # A click would bring the app to the front, so the page's own request is sent instead.
+          $url = [regex]::Match((Get-CimInstance Win32_Process -Filter "ProcessId = $($face.Id)").CommandLine, "http://\S+").Value; $api = ($url -split "\?")[0] + "api"
+          Invoke-WebRequest $url -SessionVariable web | Out-Null
+          Send "active" @{ mods = @("Bella/DISABLED_Hat"); on = $true }
           for ($i = 0; $i -lt 20 -and (Reloads) -eq $n; $i++) { Start-Sleep 1 }
           if ((Reloads) -ne $n + 1) { throw "the game in front loaded the mods $((Reloads) - $n) times after a change" }
           if ([Win.Front]::GetForegroundWindow() -ne $gw) { throw "the game lost the front" }

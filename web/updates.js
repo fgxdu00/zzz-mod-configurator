@@ -2,6 +2,7 @@
 // one is always the user's click.
 import { $, api, el, icon } from "./ui.js";
 import { go, guard, leave, load, renderPane, state, toast } from "./app.js";
+import { isBroken } from "./broken.js";
 import { startInstall } from "./browse.js";
 
 const known = new Map(); // what the site said about each page, or null if the page is gone
@@ -18,7 +19,7 @@ export const updates = () => state.mods.filter(hasUpdate);
 // Mods without a page were added by hand, so there is nothing to look for.
 export const isOwn = (m) => !modID(m.url);
 const isGone = (m) => !isOwn(m) && known.get(modID(m.url)) === null;
-const only = { news: hasUpdate, own: isOwn, gone: isGone }; // what the buttons above the mods narrow the list down to
+const only = { news: hasUpdate, own: isOwn, gone: isGone, broken: (m) => isBroken(m) }; // what the buttons above the mods narrow the list down to
 export const wanted = (m) => !only[state.only] || only[state.only](m);
 
 const ids = () => [...new Set(state.mods.map((m) => modID(m.url)).filter(Boolean))];
@@ -90,7 +91,8 @@ export function newsButtons(fill) {
   };
   return [button("news", (n) => n + (n === 1 ? " update" : " updates"), "Show only mods with an update"),
     button("own", (n) => n + " added by you", "Show only mods that did not come from GameBanana"),
-    button("gone", (n) => n + (n === 1 ? " page is gone" : " pages are gone"), "Show only mods whose GameBanana page is gone, so they can\u2019t be checked")];
+    button("gone", (n) => n + (n === 1 ? " page is gone" : " pages are gone"), "Show only mods whose GameBanana page is gone, so they can\u2019t be checked"),
+    button("broken", (n) => n + " broken", "Show only mods that you marked as broken")];
 }
 
 export const updateTag = (m) => (hasUpdate(m) ? el("span", { class: "tagged update" }, "Update available") : null);

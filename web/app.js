@@ -1,4 +1,5 @@
 import { again, applySettings, closePage, face, findFor, openPage, paneItems, place as browsePlace, refreshBadges, reinstall, renderBrowse, restore, watch } from "./browse.js";
+import { bug, isBroken, learnBroken, setBroken } from "./broken.js";
 import { isFavorite, learnFavorites, renderFavorites, setFavorite, star } from "./favorites.js";
 import { renderHistory } from "./history.js";
 import { renderDownloads } from "./downloads.js";
@@ -36,7 +37,8 @@ export const guard = (f) => async (...a) => {
 
 export async function load() {
   const { version } = await api("version"); // first, so a change during loading is noticed later
-  const [lib, set, favorites] = await Promise.all([api("library"), api("settings"), api("favorites")]);
+  const [lib, set, favorites, broken] = await Promise.all([api("library"), api("settings"), api("favorites"), api("broken")]);
+  learnBroken(broken);
   learnFavorites(favorites);
   state.mods = lib.mods;
   await learnSets();
@@ -308,6 +310,7 @@ function modMenu(e, m, after) {
     item(m.active ? "off" : "check", m.active ? "Disable" : "Enable", async () => { try { await setActive([m], !m.active); } finally { after(); } }),
     hasUpdate(m) ? item("download", "Update", () => update(m)) : null,
     item("star", isFavorite(m) ? "Remove from favorites" : "Add to favorites", () => setFavorite(m, !isFavorite(m))),
+    item("bug", isBroken(m) ? "Not broken any more" : "Mark as broken", () => setBroken(m, !isBroken(m))),
     m.image ? item("look", "View pictures", () => viewPictures(m)) : null,
     isOwn(m) || hasUpdate(m) ? null : item("refresh", "Reinstall", () => reinstall(m)),
     isOwn(m) ? null : item("browse", "Open mod page", () => openPage(modID(m.url))),
@@ -512,7 +515,7 @@ function renderMods() {
 
   function card(m) {
     const picked = state.picked.has(m.id), words = el("span", { class: "words" }, el("span", { class: "name", title: m.name }, m.name),
-      el("span", { class: "state" }, el("span", { class: m.lost ? "bad" : null }, m.lost ? "Lost its bake" : m.parts.some((p) => !p.on) ? m.parts.filter((p) => p.on).length + " of " + m.parts.length + " parts on" : statusText[m.status]),
+      el("span", { class: "state" }, el("span", { class: m.lost || isBroken(m) ? "bad" : null }, isBroken(m) ? "Broken" : m.lost ? "Lost its bake" : m.parts.some((p) => !p.on) ? m.parts.filter((p) => p.on).length + " of " + m.parts.length + " parts on" : statusText[m.status]),
         state.sort === "added" || state.sort === "changed" ? el("span", {}, new Date(m[state.sort]).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })) : null));
     const box = { class: "card" + (picked ? " picked" : "") + (m.active ? "" : " off"), oncontextmenu: (e) => modMenu(e, m, fill) };
     if (state.selecting) {
@@ -521,7 +524,7 @@ function renderMods() {
         onclick: () => { if (picked) state.picked.delete(m.id); else state.picked.add(m.id); fill(); },
       }, picture(m), el("span", { class: "mark" }, icon("check")), words), el("span", { class: "switch dim" }, m.active ? "Enabled" : "Disabled"));
     }
-    return el("div", box, el("button", { class: "open", onclick: guard(() => openMod(m.id)) }, picture(m), updateTag(m), words), star(m), onOff(m, fill), updateButton(m), binButton(m.name, () => removeMods([m])));
+    return el("div", box, el("button", { class: "open", onclick: guard(() => openMod(m.id)) }, picture(m), updateTag(m), words), star(m), bug(m), onOff(m, fill), updateButton(m), binButton(m.name, () => removeMods([m])));
   }
 
   function bulk(shown) {
@@ -651,6 +654,7 @@ function renderMod() {
     el("div", {}, el("strong", {}, m.category), el("p", { class: "dim" }, m.author ? "By " + m.author : "")),
     onOff(m, redraw),
     star(m, true),
+    bug(m, true),
     el("div", { class: "stack" },
       usable && m.status !== "baked" ? el("button", { class: "main", onclick: save({ bake: true }) }, "Bake this look") : null,
       m.status === "baked" || m.status === "partial" ? el("button", { onclick: save({ bake: false }) }, "Unbake") : null,

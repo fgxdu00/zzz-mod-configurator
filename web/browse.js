@@ -1,6 +1,7 @@
 // Finds mods on GameBanana and installs them.
 import { $, main, dialog, el, icon, api, mentioned } from "./ui.js";
 import { isOld, learn, modID, updates } from "./updates.js";
+import { brokenNote, brokenPage, bug } from "./broken.js";
 import { star } from "./favorites.js";
 import { inGame } from "./play.js";
 import { view } from "./viewer.js";
@@ -112,11 +113,12 @@ function image(src, adult, extra = "") {
 
 function badge(c) {
   const s = standing(c);
+  if (s !== "update" && brokenPage(c.id)) return el("span", { class: "tagged broken", title: "You marked it as broken" }, "Broken");
   return s && s !== "busy" ? el("span", { class: "tagged " + s }, s === "update" ? "Update available" : "Installed") : null;
 }
 
 // What a card shows about the installed mod. The card is made again when this changes.
-const stamp = (c) => standing(c) + (installed(c.id).some((m) => m.active) ? "+" : "");
+const stamp = (c) => standing(c) + (installed(c.id).some((m) => m.active) ? "+" : "") + (brokenPage(c.id) ? "!" : "");
 
 // Switches the installed mod on or off. If it is there several times, it asks which one to switch on.
 function toggle(c) {
@@ -399,9 +401,9 @@ function aside() {
   const now = m.files.filter((f) => !f.old), old = m.files.filter((f) => f.old), mine = installed(m.id), s = standing(m);
   const fact = (k, v) => (v ? el("div", { class: "fact" }, el("span", { class: "dim" }, k), el("span", {}, v)) : null);
   side.replaceChildren(
-    star(m, true),
+    star(m, true), brokenNote(m.id) || "",
     ...mine.map((x) => el("div", { class: "mine" }, onOff(x, refreshBadges), el("div", {}, el("strong", {}, isOld(x, m) ? "Update available" : "Installed"), el("p", { class: "dim" }, x.category + (x.parts.some((p) => !p.on) ? ", " + x.parts.filter((p) => p.on).length + " of " + x.parts.length + " parts on" : ""))),
-      el("div", { class: "keys" }, isOld(x, m) ? null : el("button", { title: again, disabled: s === "busy", onclick: guard(() => reinstall(x)) }, "Reinstall"), el("button", { onclick: guard(() => showInstalled(x.key)) }, "Show")))),
+      el("div", { class: "keys" }, isOld(x, m) ? null : el("button", { title: again, disabled: s === "busy", onclick: guard(() => reinstall(x)) }, "Reinstall"), el("button", { onclick: guard(() => showInstalled(x.key)) }, "Show")), bug(x, true))),
     now.length || s === "installed" ? action(m, "big") : el("p", { class: "dim" }, "The author offers no file here."),
     s === "update" ? el("button", { class: "remove", onclick: guard(() => removeInstalled(m)) }, "Remove") : "",
     el("div", { class: "facts" },

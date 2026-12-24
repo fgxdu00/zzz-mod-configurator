@@ -2,6 +2,10 @@
 
 The text under a version becomes the text of its release, and the app shows it in Settings, Updates.
 
+## 2.7.4
+
+- **Mark mods as broken** with the new bug button on a mod's card, on its page or in the right-click menu. Only you set the mark, and it does not switch the mod off. A filter on the Mods page shows them all, and Browse still shows the mark after you removed the mod
+
 ## 2.7.3
 
 - **Run as administrator**, a new choice in Settings, General: mods that finish downloading and other changes then load in the game while you play. The app runs as a regular user unless you switch this on

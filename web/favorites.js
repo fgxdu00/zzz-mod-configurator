@@ -2,6 +2,7 @@
 import { $, api, el, icon, main } from "./ui.js";
 import { guard, onOff, openMod, picture, removeMods, renderPane, segment, state, toast, binButton } from "./app.js";
 import { card, installed } from "./browse.js";
+import { isBroken } from "./broken.js";
 import { isOwn, modID } from "./updates.js";
 
 const f = { list: [], search: "", what: "" };
@@ -48,7 +49,7 @@ const copies = (x) => (x.key ? state.mods.filter((m) => m.key === x.key) : insta
 function ownCard(x, m) {
   const c = m || x.card;
   return el("div", { class: "card gb" + (m && !m.active ? " off" : ""), "data-key": x.key },
-    el("button", { class: "open", disabled: !m, onclick: guard(() => openMod(m.id)) }, m ? picture(m) : el("span", { class: "clip" }, el("span", { class: "pic" })), m ? el("span", { class: "tagged installed" }, "Installed") : null,
+    el("button", { class: "open", disabled: !m, onclick: guard(() => openMod(m.id)) }, m ? picture(m) : el("span", { class: "clip" }, el("span", { class: "pic" })), m ? el("span", { class: isBroken(m) ? "tagged broken" : "tagged installed" }, isBroken(m) ? "Broken" : "Installed") : null,
       el("span", { class: "words" }, el("span", { class: "name", title: c.name }, c.name), el("span", { class: "state" }, el("span", { class: "cut" }, m ? "Added by you" : "Not in the mods folder any more")))),
     star(m || { key: x.key, name: c.name, url: "" }),
     el("div", { class: "foot" }, m ? [onOff(m, () => state.refill()), el("span", { class: "grow" }), binButton(m.name, () => removeMods([m]))] : null));

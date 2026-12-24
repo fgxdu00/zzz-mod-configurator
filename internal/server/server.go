@@ -480,6 +480,14 @@ func (s *Server) browse(mux *http.ServeMux) {
 			return none{}, a.SetFavorite(r.Context(), in.Mod, in.Key, in.On)
 		})(w, r)
 	})
+	get("/api/broken", func(*http.Request, func(string) int) (any, error) { return a.Store.Broken() })
+	mux.HandleFunc("POST /api/broken", post(func(in struct {
+		Key  string
+		Page int
+		On   bool
+	}) (any, error) {
+		return none{}, a.SetBroken(in.Key, in.Page, in.On)
+	}))
 	get("/api/visits", func(*http.Request, func(string) int) (any, error) { return a.Store.Visits() })
 	mux.HandleFunc("POST /api/visits", post(func(in struct{ Mod int }) (any, error) { return none{}, a.Viewed(in.Mod) }))
 	mux.HandleFunc("POST /api/visits/forget", post(func(in struct {

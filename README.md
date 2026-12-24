@@ -54,6 +54,8 @@ This is a fan project. It is not connected to HoYoverse, GameBanana or the maker
   the same part; baked mods the game still overrides; missing files; bakes lost in a mod update.
 - **Saved looks**: keeps a look of a mod under a name.
 - **History**: the mods you viewed and installed in Browse, by day, with search. Works like the history of a web browser.
+- **Broken mods**: click the bug on a mod that does not work right. It is only a note for you and changes nothing in the mod.
+  The Mods page can show only these, and Browse still marks them after you removed them.
 - **Favorites**: click the star on a mod, in Browse or in your own list, to keep it for later. The Favorites tab shows all of
   them, only the installed ones, or only those you have not installed yet.
 - **Backups**, in Settings: undoes any save, byte for byte. You choose how long backups stay and how much space they take.

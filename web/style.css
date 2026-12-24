@@ -155,7 +155,7 @@ details summary { cursor: pointer; color: var(--dim); padding: 6px 0; }
 .card:has(> .get) > .switch > :last-child { display: none; } /* no room for both */
 #version.note { border-color: #86bfe340; background: #86bfe314; }
 .filters > [class^=only-] { border-radius: 12px; padding: 2px 12px; }
-.only-own[aria-pressed=true], .only-gone[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+.only-own[aria-pressed=true], .only-gone[aria-pressed=true], .only-broken[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 .drop { display: grid; justify-items: center; gap: 10px; text-align: center; padding: 26px 20px; border: 2px dashed var(--edge); border-radius: 10px; }
 .drop p { margin: 0; }
 .drop > .icon { width: 30px; height: 30px; color: var(--accent); }
@@ -202,7 +202,16 @@ dialog progress { width: 100%; margin-top: 14px; }
 .star[aria-pressed=true] .icon { fill: #f2c94c; stroke: #f2c94c; }
 .card > .star { position: absolute; top: 6px; right: 6px; display: grid; padding: 5px; border-radius: 50%; border-color: transparent; background: #202020a8; color: #fff; }
 .card > .star:hover { background: #202020e8; }
-.star.with { justify-content: center; color: var(--text); }
+.star.with, .bug.with { justify-content: center; color: var(--text); }
+/* Marked as broken */
+.bug { color: var(--dim); }
+.bug[aria-pressed=true] .icon { stroke: var(--bad); }
+.card > .bug { position: absolute; top: 42px; right: 6px; display: grid; padding: 5px; border-radius: 50%; border-color: transparent; background: #202020a8; color: #fff; }
+.card > .bug:hover { background: #202020e8; }
+.card > .bug[aria-pressed=true] { background: var(--bad); }
+.card > .bug[aria-pressed=true] .icon { stroke: #201010; }
+.tagged.broken { background: var(--bad); color: #201010; font-weight: 600; }
+.mine .bug { width: 100%; }
 .foot > button.switch { padding: 2px 0; align-self: center; }
 .foot .switch { margin-left: 0; }
 .gb .switch .track { width: 34px; height: 18px; }

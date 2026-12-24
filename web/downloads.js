@@ -3,6 +3,7 @@ import { api, el, icon, main } from "./ui.js";
 import { binButton, dropMenu, guard, load, onOff, removeMods, state } from "./app.js";
 import { again, drop, openPage, rate, reinstall, retry, showInstalled, size, watch } from "./browse.js";
 import { addMod } from "./add.js";
+import { isBroken, setBroken } from "./broken.js";
 import { isFavorite, setFavorite } from "./favorites.js";
 import { hasUpdate, isOwn, updateButton } from "./updates.js";
 import { openSettings } from "./settings.js";
@@ -25,7 +26,7 @@ const button = (shape, text, run) => el("button", { class: "tool", title: text, 
 // The installed mod of a finished download, or the one that a running download replaces.
 const modOf = (d) => { const key = d.state === "done" ? d.key : d.old; return key ? state.mods.find((m) => m.key === key) : null; };
 // A row is made again when one of these changes. The rest is written into it.
-const looks = (d) => { const m = modOf(d); return [d.state, Boolean(d.retry), d.picture, d.on, m?.id, m && hasUpdate(m), m && isFavorite(m)].join("|"); };
+const looks = (d) => { const m = modOf(d); return [d.state, Boolean(d.retry), d.picture, d.on, m?.id, m && hasUpdate(m), m && isFavorite(m), m && isBroken(m)].join("|"); };
 // Makes the row again, also if nothing changed, and keeps the focus on the same button.
 async function redo(id, label) {
   const find = () => document.querySelector(".load[data-id=\"" + id + "\"]");
@@ -70,6 +71,7 @@ function row(d) {
     d.mod > 0 ? ["Open in the web browser", false, guard(() => api("web", { url: "https://gamebanana.com/mods/" + d.mod }))] : null,
     mod ? ["Open folder", false, guard(() => api("open", { mod: mod.id }))] : null,
     mod ? [isFavorite(mod) ? "Remove from favorites" : "Add to favorites", false, guard(async () => { await setFavorite(mod, !isFavorite(mod)); tick(); })] : null,
+    mod ? [isBroken(mod) ? "Not broken any more" : "Mark as broken", false, guard(async () => { await setBroken(mod, !isBroken(mod)); tick(); })] : null,
     d.state === "done" ? ["Take off this list", false, guard(async () => { await drop(d.id); tick(); })] : null].filter(Boolean)].filter((g) => g.length));
   more.firstChild.setAttribute("aria-label", "More about " + d.name);
   const busy = d.state !== "done" && d.state !== "failed";

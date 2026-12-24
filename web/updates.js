@@ -1,9 +1,9 @@
 // Finds out which installed mods have a newer version on GameBanana. It only looks: installing
 // one is always the user's click.
 import { $, api, el, icon } from "./ui.js";
-import { go, guard, leave, load, renderPane, state, toast } from "./app.js";
+import { go, guard, leave, load, render, renderPane, state, toast } from "./app.js";
 import { isBroken } from "./broken.js";
-import { startInstall } from "./browse.js";
+import { refreshBadges, startInstall } from "./browse.js";
 
 const known = new Map(); // what the site said about each page, or null if the page is gone
 let at = 0, busy = false, failed = "", again = 0;
@@ -101,6 +101,37 @@ export const updateButton = (m) => (hasUpdate(m) ? el("button", { class: "get", 
 export async function update(m) {
   const c = pageOf(m);
   if (c) await startInstall(c.id, 0, c, m.id);
+}
+
+// Takes the pictures that the pages have now. The mods themselves stay as they are.
+export const previewHint = "Take the pictures that the mod's GameBanana page has now. The mod itself stays as it is";
+export async function updatePreviews(mods) {
+  const done = [], all = mods.filter((m) => !isOwn(m)), own = mods.length - all.length;
+  let same = 0, problem = null, bad = 0;
+  if (!all.length) throw new Error("There is no page to take a preview from, because " + (mods.length === 1 ? "this mod" : "these mods") + " did not come from GameBanana.");
+  for (const [i, m] of all.entries()) {
+    toast(all.length > 1 ? "Loading previews, " + (i + 1) + " of " + all.length + "\u2026" : "Loading the preview\u2026", null, false, 600000);
+    try { const r = await api("pictures/update", { key: m.key }); if (r.changed) done.push(r); else same++; } catch (e) { bad++; problem = e; }
+  }
+  if (done.length) await showAgain();
+  if (all.length === 1 && problem) throw problem;
+  const undoable = done.length && done.every((r) => r.entry);
+  toast(all.length === 1 ? (done.length ? "The preview of " + all[0].name + " is updated." : "The preview is up to date already.")
+    : [done.length + (done.length === 1 ? " preview" : " previews") + " updated", same ? same + " up to date already" : "", bad ? bad + " could not be loaded" : "", own ? own + " not from GameBanana" : ""].filter(Boolean).join(", ") + ".",
+  undoable ? { label: "Undo", run: guard(async () => { try { for (const r of done) await api("undo", { id: r.entry }); } finally { await showAgain(); } toast(done.length === 1 ? "The old preview is back." : "The old previews are back."); }) } : null, Boolean(bad));
+}
+// Shows new pictures wherever the user is, and keeps what is not saved yet.
+async function showAgain() {
+  await load();
+  refreshBadges();
+  if (state.view === "browse") return;
+  if (state.mod) {
+    const m = state.mods.find((x) => x.key === state.mod.mod.key);
+    if (!m) return;
+    Object.assign(state.mod.mod, { image: m.image, imageVersion: m.imageVersion });
+    state.mod.pictures = await api("pictures?id=" + encodeURIComponent(m.key));
+    await render();
+  } else if (state.view === "mods") state.refill(); else renderPane();
 }
 
 // The line about the version on the page of a mod.

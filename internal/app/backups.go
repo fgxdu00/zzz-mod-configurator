@@ -62,7 +62,7 @@ func (a *App) backups() ([]Backup, error) {
 				b.Size = dirSize(b.kept)
 			}
 		}
-		for _, f := range e.Files {
+		for _, f := range slices.Concat(e.Files, e.Pictures) {
 			b.Paths = append(b.Paths, f.Path)
 			b.Size += a.Store.BlobSize(f.Before)
 		}

@@ -2,6 +2,11 @@
 
 The text under a version becomes the text of its release, and the app shows it in Settings, Updates.
 
+## 2.7.6
+
+- **Fixed: the preview now changes with the mod.** Updating or reinstalling a mod from GameBanana takes the pictures that its page has now
+- **Update preview**, new in the right-click menu, on the mod's page, in Browse and on the Downloads page, takes only the new pictures and leaves the mod as it is. With Select you can do it for many mods at once
+
 ## 2.7.5
 
 - Updates keep working when the app's page on GitHub gets a new name

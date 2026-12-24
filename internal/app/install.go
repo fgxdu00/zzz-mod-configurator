@@ -610,8 +610,12 @@ func (a *App) install(ctx context.Context, d *Download, set func(func())) error 
 		if old != nil {
 			oldDir = old.Dir()
 		}
-		if old == nil || !keepPictures(oldDir, tmp) {
-			a.pictures(ctx, tmp, mod.Pictures)
+		// The preview belongs to the version. The old one only stays if the new one can't be loaded.
+		files, err := a.pictures(ctx, mod.Pictures)
+		if old == nil || err == nil && len(files) > 0 || !keepPictures(oldDir, tmp) {
+			if err := savePictures(tmp, files); err != nil {
+				return err
+			}
 		}
 		return writeMeta(tmp, oldDir, mod, d.want.Files, time.Now())
 	}, set)
@@ -943,7 +947,7 @@ func keepSwitches(old *library.Mod, dir string) error {
 	return nil
 }
 
-// keepPictures takes the pictures of the version that is replaced, because they may be the user's own.
+// keepPictures takes the pictures of the version that is replaced.
 func keepPictures(old, dir string) bool {
 	found := false
 	es, _ := os.ReadDir(old)

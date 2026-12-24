@@ -54,6 +54,7 @@ This is a fan project. It is not connected to HoYoverse, GameBanana or the maker
 - **Reinstall** a mod with one click, on its page, in the right-click menu or in Browse. If it has several files, you tick
   the ones you want. The old one is replaced, and Settings, Backups can bring it back.
 - **Remove** a mod, on its card, its page, in the right-click menu or in Browse. It leaves the mods folder; Settings, Backups can bring it back.
+- **Update preview**: updating a mod also takes the new pictures from its page. Right-click a mod to take only the pictures.
 - **Look closer** at a mod's pictures: zoom with the wheel, drag, fit, actual size, rotate, next and previous.
 - **Presets**: named choices of mods. Using one enables its mods and disables all others, with Undo. If you switch mods while one is in use,
   the app offers to save that in the preset or to put it back. Switch on the Presets page or

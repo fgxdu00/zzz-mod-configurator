@@ -655,6 +655,9 @@ func (a *App) Undo(id string, force bool) error {
 	if e.Swap != nil {
 		return a.undoSwap(e)
 	}
+	if len(e.Pictures) > 0 {
+		return a.undoPictures(e, force)
+	}
 	var files []*FilePlan
 	for _, s := range e.Files {
 		modKey, rel, _ := strings.Cut(s.Key, "|")

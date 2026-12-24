@@ -9,7 +9,7 @@ import { renderSettings } from "./settings.js";
 import { startUpdates } from "./newversion.js";
 import { view } from "./viewer.js";
 import { addMod } from "./add.js";
-import { checkAtStart, checkButton, followMods, hasUpdate, isOwn, modID, newsButtons, wanted, update, updateButton, updateTag, versionNote } from "./updates.js";
+import { checkAtStart, checkButton, followMods, hasUpdate, isOwn, modID, newsButtons, wanted, update, previewHint, updateButton, updatePreviews, updateTag, versionNote } from "./updates.js";
 import { $, main, dialog, el, icon, api, leaveDialog, mentioned, outside } from "./ui.js";
 
 const toastBox = $("#toast");
@@ -313,6 +313,7 @@ function modMenu(e, m, after) {
     item("bug", isBroken(m) ? "Not broken any more" : "Mark as broken", () => setBroken(m, !isBroken(m))),
     m.image ? item("look", "View pictures", () => viewPictures(m)) : null,
     isOwn(m) || hasUpdate(m) ? null : item("refresh", "Reinstall", () => reinstall(m)),
+    isOwn(m) ? null : item("picture", "Update preview", () => updatePreviews([m])),
     isOwn(m) ? null : item("browse", "Open mod page", () => openPage(modID(m.url))),
     item("folder", "Open folder", () => api("open", { mod: m.id })),
     el("hr"),
@@ -537,6 +538,7 @@ function renderMods() {
       el("span", { class: "grow" }),
       el("button", { disabled: none, onclick: turn(true) }, "Enable"),
       el("button", { disabled: none, onclick: turn(false) }, "Disable"),
+      el("button", { disabled: none, title: previewHint, onclick: guard(() => updatePreviews(mods)) }, "Update previews"),
       el("span", { class: "line" }),
       el("button", { disabled: none, onclick: run({ hide: true }) }, "Hide \u201cCreated by\u201d"),
       el("button", { disabled: none, onclick: run({ bake: false }) }, "Unbake"),
@@ -664,6 +666,7 @@ function renderMod() {
         if (!id) await api("open", { mod: m.id, what: "page" }); else if (await leave()) await openPage(Number(id));
       }) }, "Open mod page") : null,
       isOwn(m) || hasUpdate(m) ? null : el("button", { title: again, onclick: guard(async () => { if (await leave()) await reinstall(m); }) }, "Reinstall"),
+      isOwn(m) ? null : el("button", { title: previewHint, onclick: guard(() => updatePreviews([m])) }, "Update preview"),
       isOwn(m) ? el("button", { title: "Replace it with a newer version from your own files", onclick: guard(async () => { if (await leave()) await addMod(m); }) }, "Add newer version") : null,
       el("button", { class: "remove", title: removeHint(), onclick: guard(async () => {
         if (!(await leave())) return;

@@ -6,12 +6,16 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -31,6 +35,18 @@ type site struct {
 	resumed atomic.Int32
 	slow    atomic.Bool
 	unsafe  string
+	shots   atomic.Pointer[[]string] // the pictures on the page: a color each, "gone" or "busy"
+}
+
+func (s *site) images(base string) []any {
+	out, l := []any{}, s.shots.Load()
+	if l == nil {
+		l = &[]string{"a.png"}
+	}
+	for _, n := range *l {
+		out = append(out, map[string]any{"_sBaseUrl": base + "/img", "_sFile": n})
+	}
+	return out
 }
 
 func (s *site) set(files map[string]string) {
@@ -52,7 +68,7 @@ func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"_idRow": 77, "_sName": "Coat: Red / Blue?", "_tsDateAdded": 1.7e9, "_tsDateUpdated": s.updated, "_sVersion": "2.0",
 			"_aSubmitter": map[string]any{"_idRow": 5, "_sName": "Maker"}, "_aCategory": map[string]any{"_sName": "Anna", "_sProfileUrl": "https://gamebanana.com/mods/cats/9"},
-			"_aPreviewMedia": map[string]any{"_aImages": []any{map[string]any{"_sBaseUrl": "https://images.gamebanana.com/img", "_sFile": "a.png"}}},
+			"_aPreviewMedia": map[string]any{"_aImages": s.images(base)},
 			"_aFiles":        []any{map[string]any{"_idRow": 700, "_sFile": "coat.zip", "_nFilesize": len(s.archive), "_sMd5Checksum": s.md5, "_sDownloadUrl": base + "/dl/700", "_sAvResult": s.unsafe}},
 		})
 	case "/dl/700":
@@ -75,6 +91,13 @@ func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			panic(http.ErrAbortHandler)
 		}
 		http.ServeContent(w, r, "coat.zip", time.Time{}, bytes.NewReader(s.archive))
+	case "/img/busy":
+		w.WriteHeader(http.StatusServiceUnavailable)
+	case "/img/red", "/img/blue", "/img/green":
+		img := image.NewRGBA(image.Rect(0, 0, 40, 30))
+		c := map[string]color.RGBA{"red": {200, 0, 0, 255}, "blue": {0, 0, 200, 255}, "green": {0, 200, 0, 255}}[path.Base(r.URL.Path)]
+		draw.Draw(img, img.Bounds(), image.NewUniform(c), image.Point{}, draw.Src)
+		png.Encode(w, img)
 	default:
 		http.NotFound(w, r)
 	}
@@ -362,4 +385,119 @@ func TestRemoveAndBringBack(t *testing.T) {
 func (q *queue) idle() (idle bool) {
 	q.change(func() { idle = q.busy == nil })
 	return idle
+}
+
+// look tells the color of each picture of a mod, in order, and of the small one.
+func look(t *testing.T, dir string) string {
+	t.Helper()
+	out := []string{}
+	for _, n := range []string{"minitile.jpg", "preview.jpg", "preview-01.jpg", "preview-02.jpg"} {
+		f, err := os.Open(filepath.Join(dir, n))
+		if err != nil {
+			out = append(out, "-")
+			continue
+		}
+		img, _, err := image.Decode(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, g, b, _ := img.At(5, 5).RGBA()
+		switch {
+		case r > g && r > b:
+			out = append(out, "red")
+		case g > b:
+			out = append(out, "green")
+		default:
+			out = append(out, "blue")
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// The preview changes with an update, and can be updated alone.
+func TestPreviewFollowsThePage(t *testing.T) {
+	a, s, mods := shop(t)
+	s.shots.Store(&[]string{"red", "gone", "red", "red"})
+	r := InstallRequest{Mod: 77, Files: []int{700}, Name: "Coat", Category: "Anna", On: true}
+	d := finish(t, a, r)
+	dir := filepath.Join(mods, "anna", "Coat")
+	is := func(want string) {
+		t.Helper()
+		if got := look(t, dir); got != want {
+			t.Errorf("%s instead of %s", got, want)
+		}
+	}
+	is("red red red red")
+	s.shots.Store(&[]string{"blue", "red"})
+	r.Replace = d.Key
+	d = finish(t, a, r)
+	is("blue blue red -")
+	if err := a.Undo(d.Entry, false); err != nil {
+		t.Fatal(err)
+	}
+	is("red red red red")
+	// Without the new pictures, the update goes through and the old ones stay.
+	s.shots.Store(&[]string{"blue", "busy"})
+	if d = finish(t, a, r); d.State != "done" {
+		t.Fatal(d.Error)
+	}
+	is("red red red red")
+	if _, err := a.UpdatePictures(t.Context(), d.Key); err == nil {
+		t.Error("half of the pictures were taken")
+	}
+	is("red red red red")
+
+	os.WriteFile(filepath.Join(dir, "MyPreview.png"), []byte("the author's"), 0o644)
+	ini := read(t, dir, "coat.ini")
+	s.shots.Store(&[]string{"green", "blue"})
+	p, err := a.UpdatePictures(t.Context(), d.Key)
+	if err != nil || !p.Changed || p.Entry == "" {
+		t.Fatal(p, err)
+	}
+	is("green green blue -")
+	if read(t, dir, "MyPreview.png") != "the author's" || read(t, dir, "coat.ini") != ini {
+		t.Error("something else changed")
+	}
+	if again, err := a.UpdatePictures(t.Context(), d.Key); err != nil || again.Changed || again.Entry != "" {
+		t.Error("the same pictures count as new", again, err)
+	}
+	if err := a.Store.Prune(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetActive([]string{d.Key}, false); err != nil { // the folder has another name now
+		t.Fatal(err)
+	}
+	dir = filepath.Join(mods, "anna", "DISABLED_Coat")
+	if err := a.Undo(p.Entry, false); err != nil {
+		t.Fatal(err)
+	}
+	is("red red red red")
+	h, _ := a.Store.History()
+	if err := a.Undo(h[0].ID, false); err != nil { // undo the undo
+		t.Fatal(err)
+	}
+	is("green green blue -")
+	os.WriteFile(filepath.Join(dir, "preview.jpg"), []byte("mine"), 0o644)
+	h, _ = a.Store.History()
+	if err := a.Undo(h[0].ID, false); !errors.Is(err, ErrChanged) {
+		t.Error("a later change is lost without a question", err)
+	}
+	// With backups of mods off, nothing is kept.
+	if err := a.BackUpMods(false); err != nil {
+		t.Fatal(err)
+	}
+	n := len(h)
+	if p, err = a.UpdatePictures(t.Context(), d.Key); err != nil || !p.Changed || p.Entry != "" {
+		t.Error(p, err)
+	}
+	is("green green blue -")
+	if h, _ = a.Store.History(); len(h) != n {
+		t.Error("a backup was made")
+	}
+	s.shots.Store(&[]string{})
+	if _, err := a.UpdatePictures(t.Context(), d.Key); err == nil {
+		t.Error("no word about a page without pictures")
+	}
+	is("green green blue -")
 }

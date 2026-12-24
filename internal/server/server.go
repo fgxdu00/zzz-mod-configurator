@@ -174,6 +174,9 @@ func (s *Server) routes() http.Handler {
 		}
 		reply(w, m.Pictures(), nil)
 	})
+	mux.HandleFunc("POST /api/pictures/update", func(w http.ResponseWriter, r *http.Request) {
+		post(func(in struct{ Key string }) (any, error) { return a.UpdatePictures(r.Context(), in.Key) })(w, r)
+	})
 	mux.HandleFunc("GET /api/picture", func(w http.ResponseWriter, r *http.Request) {
 		name := r.URL.Query().Get("name")
 		if m := a.Mod(r.URL.Query().Get("id")); m != nil && slices.ContainsFunc(m.Pictures(), func(p library.Picture) bool { return p.Name == name }) {

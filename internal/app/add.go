@@ -155,7 +155,7 @@ func (a *App) add(ctx context.Context, d *Download, in *incoming, set func(func(
 	set(func() { d.LeftOut = append(in.leftOut, res.LeftOut...) })
 	return a.place(ctx, d, dir, func(old *library.Mod) error {
 		if b, err := os.ReadFile(filepath.Join(in.dir, "picture")); err == nil {
-			if err := savePicture(dir, 0, b); err != nil {
+			if err := savePicture(dir, b); err != nil {
 				return fmt.Errorf("the picture could not be read: %w", err)
 			}
 		} else if old == nil || !keepPictures(old.Dir(), dir) {
@@ -186,7 +186,7 @@ func ownPicture(dir string) {
 		return
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, es[i].Name())); err == nil {
-		savePicture(dir, 0, b)
+		savePicture(dir, b)
 	}
 }
 

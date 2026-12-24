@@ -5,7 +5,7 @@ import { again, drop, openPage, rate, reinstall, retry, showInstalled, size, wat
 import { addMod } from "./add.js";
 import { isBroken, setBroken } from "./broken.js";
 import { isFavorite, setFavorite } from "./favorites.js";
-import { hasUpdate, isOwn, updateButton } from "./updates.js";
+import { hasUpdate, isOwn, updateButton, updatePreviews } from "./updates.js";
 import { openSettings } from "./settings.js";
 
 const speed = (n) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " MB/s";
@@ -71,6 +71,7 @@ function row(d) {
     d.mod > 0 ? ["Open in the web browser", false, guard(() => api("web", { url: "https://gamebanana.com/mods/" + d.mod }))] : null,
     mod ? ["Open folder", false, guard(() => api("open", { mod: mod.id }))] : null,
     mod ? [isFavorite(mod) ? "Remove from favorites" : "Add to favorites", false, guard(async () => { await setFavorite(mod, !isFavorite(mod)); tick(); })] : null,
+    mod && d.mod > 0 ? ["Update preview", false, guard(async () => { await updatePreviews([mod]); tick(); })] : null,
     mod ? [isBroken(mod) ? "Not broken any more" : "Mark as broken", false, guard(async () => { await setBroken(mod, !isBroken(mod)); tick(); })] : null,
     d.state === "done" ? ["Take off this list", false, guard(async () => { await drop(d.id); tick(); })] : null].filter(Boolean)].filter((g) => g.length));
   more.firstChild.setAttribute("aria-label", "More about " + d.name);

@@ -218,6 +218,9 @@ func (c *Client) Picture(ctx context.Context, address string) ([]byte, error) {
 		return nil, ErrOffline
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusGone {
+		return nil, ErrGone
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, ErrBusy
 	}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -80,12 +81,14 @@ type Snapshot struct {
 }
 
 type Entry struct {
-	ID     string     `json:"id"`
-	Time   time.Time  `json:"time"`
-	Title  string     `json:"title"`
-	Files  []Snapshot `json:"files"`
-	Swap   *Swap      `json:"swap,omitempty"`
-	Undone bool       `json:"undone"`
+	ID    string     `json:"id"`
+	Time  time.Time  `json:"time"`
+	Title string     `json:"title"`
+	Files []Snapshot `json:"files"`
+	Swap  *Swap      `json:"swap,omitempty"`
+	// Pictures of a mod that were replaced. Before is empty for a new one, and After for a deleted one.
+	Pictures []Snapshot `json:"pictures,omitempty"`
+	Undone   bool       `json:"undone"`
 }
 
 // Swap is a whole mod folder that was put into the mods folder, taken out of it, or both.
@@ -252,7 +255,7 @@ func (s *Store) Prune() error {
 	}
 	used := map[string]bool{}
 	for _, e := range es {
-		for _, f := range e.Files {
+		for _, f := range slices.Concat(e.Files, e.Pictures) {
 			used[f.Before] = true
 		}
 	}

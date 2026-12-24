@@ -1,11 +1,25 @@
-# ZZZ Mod Configurator
+# ZZZ Mod Configurator: a mod manager for Zenless Zone Zero
 
-A Windows app that changes the settings of Zenless Zone Zero mods (ZZMI `.ini` mods).
-It keeps a backup of everything it changes or removes.
+A free ZZZ mod manager for Windows. Find and install Zenless Zone Zero mods from GameBanana, switch them on and off, keep them up to date,
+and change their hotkeys and looks without editing `.ini` files. It works with ZZMI and XXMI, and can set both up for you.
+
+**[Download the latest version](https://github.com/fgxdu00/zzz-mod-manager/releases/latest)**
+
+![The Mods page of the Zenless Zone Zero mod manager, with installed mods, switches and presets](docs/mods.jpg)
+
+- **Install mods with one click** from GameBanana, inside the app, with a download queue.
+- **Find conflicts**: see which mods change the same thing or share a hotkey, and switch off only the part that is in the way.
+- **Presets**: change your whole set of mods at once.
+- **Mod updates**: the app marks mods that have a newer version on GameBanana.
+- **Bake and hotkeys**: lock the look you like, change a mod's keys, or hide the "created by" text on the screen.
+- **Reload in game**: changes load while the game runs.
+- **Undo**: the app keeps a backup of everything it changes or removes, unless you switch backups of mods off.
+
+![Conflicts between Zenless Zone Zero mods, with buttons to disable a mod or only a part of it](docs/conflicts.jpg)
 
 ## Download
 
-1. Get `ZZZ-Mod-Configurator-<version>.zip` from the [latest release](https://github.com/fgxdu00/zzz-mod-configurator/releases/latest).
+1. Get `ZZZ-Mod-Configurator-<version>.zip` from the [latest release](https://github.com/fgxdu00/zzz-mod-manager/releases/latest).
    The "Source code" files there are only for building the app yourself.
 2. Unpack it into a folder of its own where you can write files, not `Program Files`. The app keeps its settings, backups and XXMI next to itself.
 3. Open `ZZZ Mod Configurator.exe` and press **Set up XXMI**. To only edit the mods of another manager, paste its path in Settings instead.
@@ -15,7 +29,7 @@ Windows 11; without it the app opens in the browser. The app is not signed, so W
 
 This is a fan project. It is not connected to HoYoverse, GameBanana or the makers of XXMI. Using mods is at your own risk.
 
-## What it does
+## All features
 
 - **Browse** GameBanana: search, categories, sorting, pictures, description and comments. Install a mod or
   one of its files with a click (zip, 7z, rar and tar) or put several files together into one mod, see which mods you have and which have an update.
@@ -93,7 +107,7 @@ Windows asks for permission at every start of the app. The app's window itself k
 
 ## Update
 
-From version 2.7.0 on, the app updates itself. It looks at the [releases](https://github.com/fgxdu00/zzz-mod-configurator/releases)
+From version 2.7.0 on, the app updates itself. It looks at the [releases](https://github.com/fgxdu00/zzz-mod-manager/releases)
 when it starts and every few hours, shows what is new, downloads the new version, checks it against the checksum that GitHub publishes, installs it and opens again.
 It waits while mods are downloading, the game is running or something is not saved, and **Later** puts it off until the next start. It never replaces itself with an older version. **Settings, Updates** shows what is new, lets you choose
 **Only tell me** or **Don't look for them**, and can go back to the previous version. Your mods, settings and backups stay as they are.

@@ -76,7 +76,7 @@ async function browse() {
 
 /* ---------- updates of this app ---------- */
 
-const repo = "https://github.com/fgxdu00/zzz-mod-configurator";
+const repo = "https://github.com/fgxdu00/zzz-mod-manager";
 
 const since = (time) => (Date.now() - Date.parse(time) < 60000 ? "just now" : sinceText(Date.parse(time) / 1000));
 

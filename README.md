@@ -3,7 +3,7 @@
 A free ZZZ mod manager for Windows. Find and install Zenless Zone Zero mods from GameBanana, switch them on and off, keep them up to date,
 and change their hotkeys and looks without editing `.ini` files. It works with ZZMI and XXMI, and can set both up for you.
 
-**[Download the latest version](https://github.com/fgxdu00/zzz-mod-configurator/releases/latest)**
+**[Download the latest version](https://github.com/fgxdu00/zzz-mod-manager/releases/latest)**
 
 ![The Mods page of the Zenless Zone Zero mod manager, with installed mods, switches and presets](docs/mods.jpg)
 
@@ -19,7 +19,7 @@ and change their hotkeys and looks without editing `.ini` files. It works with Z
 
 ## Download
 
-1. Get `ZZZ-Mod-Configurator-<version>.zip` from the [latest release](https://github.com/fgxdu00/zzz-mod-configurator/releases/latest).
+1. Get `ZZZ-Mod-Configurator-<version>.zip` from the [latest release](https://github.com/fgxdu00/zzz-mod-manager/releases/latest).
    The "Source code" files there are only for building the app yourself.
 2. Unpack it into a folder of its own where you can write files, not `Program Files`. The app keeps its settings, backups and XXMI next to itself.
 3. Open `ZZZ Mod Configurator.exe` and press **Set up XXMI**. To only edit the mods of another manager, paste its path in Settings instead.
@@ -107,7 +107,7 @@ Windows asks for permission at every start of the app. The app's window itself k
 
 ## Update
 
-From version 2.7.0 on, the app updates itself. It looks at the [releases](https://github.com/fgxdu00/zzz-mod-configurator/releases)
+From version 2.7.0 on, the app updates itself. It looks at the [releases](https://github.com/fgxdu00/zzz-mod-manager/releases)
 when it starts and every few hours, shows what is new, downloads the new version, checks it against the checksum that GitHub publishes, installs it and opens again.
 It waits while mods are downloading, the game is running or something is not saved, and **Later** puts it off until the next start. It never replaces itself with an older version. **Settings, Updates** shows what is new, lets you choose
 **Only tell me** or **Don't look for them**, and can go back to the previous version. Your mods, settings and backups stay as they are.

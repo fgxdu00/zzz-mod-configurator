@@ -78,7 +78,9 @@ func TestReleases(t *testing.T) {
 		return New(At(filepath.Join(t.TempDir(), "App.exe"), version), st, srv.URL)
 	}
 
-	list = []map[string]any{release("0.1", nil, good), release(v, nil, good), release("98", map[string]any{"draft": true}, good), release("99", map[string]any{"prerelease": true}, good), release("97", nil, "")}
+	elsewhere := release("96", nil, good) // a file that is not the owner's
+	elsewhere["assets"].([]asset)[0]["browser_download_url"] = "https://github.com/someone/app/releases/download/v96/f.zip"
+	list = []map[string]any{release("0.1", nil, good), release(v, nil, good), release("98", map[string]any{"draft": true}, good), release("99", map[string]any{"prerelease": true}, good), release("97", nil, ""), elsewhere}
 	u := start("1.0")
 	if err := u.Check(t.Context()); err != nil {
 		t.Fatal(err)

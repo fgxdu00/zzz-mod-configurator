@@ -23,9 +23,9 @@ import (
 )
 
 const (
-	// Repo is where the releases are.
-	Repo = "https://github.com/fgxdu00/zzz-mod-configurator"
-	api  = "https://api.github.com/repos/fgxdu00/zzz-mod-configurator"
+	// The repository, by its number and its owner, so that it can get another name.
+	api   = "https://api.github.com/repositories/1506242308"
+	owner = "https://github.com/fgxdu00/"
 
 	userAgent  = "Mozilla/5.0 (compatible; ModBrowser/1.0)"
 	checkEvery = 6 * time.Hour
@@ -96,7 +96,7 @@ func New(p Place, st *store.Store, test string) *Updater {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.DialContext = (&net.Dialer{Timeout: 15 * time.Second}).DialContext
 	t.ResponseHeaderTimeout = quiet
-	u := &Updater{Place: p, Store: st, API: api, Files: Repo + "/releases/download/", HTTP: &http.Client{Transport: t}}
+	u := &Updater{Place: p, Store: st, API: api, Files: owner, HTTP: &http.Client{Transport: t}}
 	if test != "" {
 		u.API, u.Files = test, test+"/"
 	}

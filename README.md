@@ -1,7 +1,21 @@
-# ZZZ Mod Configurator
+# ZZZ Mod Configurator: a mod manager for Zenless Zone Zero
 
-A Windows app that changes the settings of Zenless Zone Zero mods (ZZMI `.ini` mods).
-It keeps a backup of everything it changes or removes.
+A free ZZZ mod manager for Windows. Find and install Zenless Zone Zero mods from GameBanana, switch them on and off, keep them up to date,
+and change their hotkeys and looks without editing `.ini` files. It works with ZZMI and XXMI, and can set both up for you.
+
+**[Download the latest version](https://github.com/fgxdu00/zzz-mod-configurator/releases/latest)**
+
+![The Mods page of the Zenless Zone Zero mod manager, with installed mods, switches and presets](docs/mods.jpg)
+
+- **Install mods with one click** from GameBanana, inside the app, with a download queue.
+- **Find conflicts**: see which mods change the same thing or share a hotkey, and switch off only the part that is in the way.
+- **Presets**: change your whole set of mods at once.
+- **Mod updates**: the app marks mods that have a newer version on GameBanana.
+- **Bake and hotkeys**: lock the look you like, change a mod's keys, or hide the "created by" text on the screen.
+- **Reload in game**: changes load while the game runs.
+- **Undo**: the app keeps a backup of everything it changes or removes, unless you switch backups of mods off.
+
+![Conflicts between Zenless Zone Zero mods, with buttons to disable a mod or only a part of it](docs/conflicts.jpg)
 
 ## Download
 
@@ -15,7 +29,7 @@ Windows 11; without it the app opens in the browser. The app is not signed, so W
 
 This is a fan project. It is not connected to HoYoverse, GameBanana or the makers of XXMI. Using mods is at your own risk.
 
-## What it does
+## All features
 
 - **Browse** GameBanana: search, categories, sorting, pictures, description and comments. Install a mod or
   one of its files with a click (zip, 7z, rar and tar) or put several files together into one mod, see which mods you have and which have an update.

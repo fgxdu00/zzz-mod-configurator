@@ -2,6 +2,10 @@
 
 The text under a version becomes the text of its release, and the app shows it in Settings, Updates.
 
+## 2.7.5
+
+- Updates keep working when the app's page on GitHub gets a new name
+
 ## 2.7.4
 
 - **Mark mods as broken** with the new bug button on a mod's card, on its page or in the right-click menu. Only you set the mark, and it does not switch the mod off. A filter on the Mods page shows them all, and Browse still shows the mark after you removed the mod
